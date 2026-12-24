@@ -30,6 +30,24 @@ example guest code, not in the library:
 3. **Hash acceleration seam** — keccak256 dominates (MPT proofs, header/tx/receipt
    hashing); sha256 needed for beacon SSZ (`tree_hash`). Each target zkVM accelerates
    these differently, but all via patched RustCrypto crates or a syscall/delegation.
+4. **State/RPC seam (new in this port, per user direction)** — the guest pulls chain
+   state *through the zkVM* instead of receiving host-prefetched `EthEvmInput`:
+   - Guest keeps running revm against a `RevmDatabase` that **records every state
+     access** (account, storage slot, bytecode, blockhash, log filter) and, at the
+     end of the program, emits the recorded access set via the output seam.
+   - A **backend host extension** (risc0: executor `Syscall` impl / coprocessor hook;
+     Ziren: host `ZKMStdin` extension or syscall extension; Airbender: CSR
+     non-determinism oracle handler) receives the access set, performs the RPC
+     (`eth_getProof` batches, `eth_getCode`, ancestor blocks, `eth_getLogs`),
+     computes the same proof set Steel's `ProofDb` computes today, and feeds it
+     back as VM input — after which the guest validates and executes against it.
+   - Net effect: *no host preparation code* (no `Contract::preflight`, no
+     `into_input`, no `env.commit` plumbing) — the host is just `execute()`/`prove()`
+     over a guest that asks the VM for state. The backend host extension is shared
+     and generic; per-app host code shrinks to nothing.
+   - This is a strict superset of the upstream flow: the recorded-access-set +
+     single-provider-round-trip is exactly what the merged multi-preflight produces,
+     so proof-set size/efficiency is unchanged.
 
 Keep the **journal byte format identical** so the existing Solidity verifier
 (`contracts/src/Steel.sol`, `SteelVerifier`) works unchanged for every backend; only
@@ -58,10 +76,11 @@ steel-restole/
 - `fn read_input<T: DeserializeOwned>() -> T` (byte blob → bincode; risc0/ziren may
   use their native typed reads)
 - `fn commit_journal(&[u8])` (raw bytes → public values/journal)
+- `fn state_syscall(access_set) -> proof_input` — backend host extension that turns a
+  guest-recorded state-access set into validated EIP-1186 proofs (see seam 4)
 - documented hash-acceleration requirements (patched `sha3`/`tiny-keccak`, `sha2`)
-- host-side: drive `steel-core`'s shared preflight (`EvmEnv::builder().rpc(...)` →
-  `Contract::preflight(...)` → `into_input()`) and hand the bytes to the VM's stdin;
-  no RPC or state access from inside the guest
+- host-side: no per-app preparation; the backend supplies the state-syscall handler
+  wired to a provider, so the host is just guest ELF + `prove()`
 
 PORTING.md is the deliverable that makes "newer zkVMs plug right in" true: it
 specifies the three seams above as the complete backend contract.
@@ -78,7 +97,10 @@ specifies the three seams above as the complete backend contract.
 - Guest: binary crate per `~/.agents/docs/risc0-rust-setup.md`
   (`risc0-zkvm 3.0.6`, `default-features = false, features = ["std"]`,
   `risc0_build::embed_methods()`, getrandom custom cfg, guest logic in lib crates).
-- Glue: `env::read::<EthEvmInput>()` → `into_env(ChainSpec)` → `commit_slice`.
+- Glue: guest records state accesses in a `RevmDatabase` wrapper, emits the access
+  set, and the risc0 executor-side `Syscall` handler (added in `steel-risc0`)
+  performs the RPC + proof computation and returns the bytes the guest then
+  validates into an `EvmEnv` → `commit_slice`.
 - Patches: `sha2`/`sha3` from `risc0/RustCrypto-hashes` (keccak precompile, risc0
   ≥1.2.1). Ensure `alloy-primitives` resolves its keccak through the patched crate
   (keccak-asm only activates on x86_64/aarch64, so riscv32 guests fall back
@@ -96,12 +118,12 @@ specifies the three seams above as the complete backend contract.
 
 ### Phase 3 — Ziren backend
 - Glue: `zkm_zkvm::entrypoint!`, `zkm_zkvm::io::{read, commit_slice}` (bincode stream,
-  same as risc0 semantically).
+  same as risc0 semantically) + a host-side state-syscall extension (stdin/oracle
+  handler) that serves the guest-recorded access set via RPC.
 - Patches: ziren-patches `sha3` (keccak_sponge syscall) + `sha2` (sha256_extend);
   confirm patched versions match resolved versions in Cargo.lock (Ziren warns on
   unused patches).
-- Host: `ZKMStdin` writes the bincode-serialized `EthEvmInput` from the shared
-  steel-core host preflight.
+- Host: `ZKMStdin` + the `steel-ziren` syscall extension; no per-app preflight code.
 - Note: a `ziren-5fe8aba22f6693c7` cargo git db exists on this machine (empty refs) —
   prior Ziren exposure; pin the current Ziren release (ZKM rebrand) explicitly.
 
@@ -109,8 +131,9 @@ specifies the three seams above as the complete backend contract.
 - Spike: minimal Rust guest on zksync-airbender (`docs/writing_programs.md`):
   no_std, input via the non-determinism oracle / CSR reads, output to the designated
   memory region/registers. Confirm the guest-program → proof flow end to end. The
-  oracle feeds the same host-preflighted input bytes as the other backends — no
-  guest-side RPC exists here either.
+  CSR oracle handler *is* the natural home for the state syscall: the guest records
+  accesses and the host oracle serves the RPC-derived proof bytes, so Airbender fits
+  the same no-host-prep model.
 - Hashes: delegation circuits via CSR `0x7c0` — BLAKE2s native; **verify keccak
   delegation availability/cost** in zksync-airbender (zksync-os uses one for the EVM
   keccak precompile). Fallback: pure-Rust keccak for v1 (slow but correct), upgrade
@@ -144,10 +167,17 @@ specifies the three seams above as the complete backend contract.
   coverage to full `EthEvmInput` including alloy-trie proof nodes.
 - **Beacon commitments** need sha256 fast paths everywhere; if a backend lacks one,
   ship blockhash/EIP-2935 commitments first, beacon later.
-- **RPC reachability**: all chain-state access funnels through the host preflight's
-  `ProviderDb`; backends never add guest-side network deps, but every backend's host
-  harness inherits steel-core's RPC provider requirements (archive data for
-  historical blocks, `eth_getProof` support, beacon endpoint for beacon commitments).
+- **RPC reachability**: chain-state access now funnels through each backend's
+  state-syscall host extension instead of a per-app preflight; it inherits the same
+  provider requirements (archive data for historical blocks, `eth_getProof` support,
+  beacon endpoint for beacon commitments), but the requirement lives once per
+  backend, not once per app.
+- **State syscall determinism/soundness**: the guest must *validate* every returned
+  proof against the committed block root (MPT, receipts, ancestor hash chain) exactly
+  as today — the syscall is a convenience for fetching, never a trust boundary.
+  Verify risc0's `Syscall` mechanism can pause/re-enter guest execution cleanly
+  (it can: syscalls are the standard executor↔guest channel); Ziren/Airbender need
+  equivalent two-phase guest runs (record accesses → re-run with served input).
 - **op-steel** (`steel-op`) is a follow-up; same seams, op-revm chain specs.
 
 ## Versioning announcements
