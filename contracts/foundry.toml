@@ -1,0 +1,14 @@
+[profile.default]
+src = "src"
+out = "out"
+test = "test"
+libs = ["../lib"]
+remappings = ["openzeppelin/contracts/=../lib/openzeppelin-contracts/contracts/"]
+evm_version = "prague"
+
+[fmt]
+line_length = 120
+tab_width = 4
+quote_style = "double"
+
+# See more config options https://book.getfoundry.sh/static/config.default.toml
