@@ -1,0 +1,152 @@
+# Plan: `steel-restole` — zkVM-generic Steel (Ethereum commitment validation)
+
+Port [Steel](https://boundless-xyz.github.io/steel/risc0_steel/ethereum/) so that the
+**exact same Ethereum commitment validation layer** runs on risc0, Ziren, and
+Airbender, with a thin, documented seam where new hash-based zkVMs plug in.
+
+## Source of truth (upstream is down)
+
+- `github.com/boundless-xyz/steel` currently 404s; crates.io `risc0-steel` ≥ 0.11.2
+  is a tombstone (`compile_error!`). The last real crates.io release (0.11.1) is
+  ancient (alloy 0.7 / revm 9).
+- **Use the local full clone: `~/Code/3rdparty/steel`** (HEAD `f6fc629`, past
+  `v3.0.0` `4cc2736`; includes Fusaka support, EIP-2935 history commits, alloy 2.x /
+  revm 38). A `git fast-export` backup sits next to it
+  (`steel.git-fast-export-488c0ea590fc0e57.gz`). Vendor from this clone; do not rely
+  on the network for upstream.
+
+## Key finding that shapes the whole port
+
+**Steel v3 core has zero real zkVM dependencies.** `crates/steel/src` (account,
+beacon, block, config, contract, ethereum, event, history, merkle, mpt, precompiles,
+state, sync, verifier) is pure alloy + revm + serde; the only `risc0` strings are
+doc-comment crate names. Coupling to a zkVM exists at exactly **three seams**, all in
+example guest code, not in the library:
+
+1. **Input seam** — guest reads `EthEvmInput` (risc0: `env::read()`; Ziren:
+   `zkm_zkvm::io::read()`; both bincode-based serde streams).
+2. **Journal seam** — guest commits `env::commit_slice(&commitment.abi_encode())`
+   (96 bytes: `(uint256 id, bytes32 digest, bytes32 configID)`).
+3. **Hash acceleration seam** — keccak256 dominates (MPT proofs, header/tx/receipt
+   hashing); sha256 needed for beacon SSZ (`tree_hash`). Each target zkVM accelerates
+   these differently, but all via patched RustCrypto crates or a syscall/delegation.
+
+Keep the **journal byte format identical** so the existing Solidity verifier
+(`contracts/src/Steel.sol`, `SteelVerifier`) works unchanged for every backend; only
+the zkVM receipt verification differs.
+
+## Target layout
+
+```text
+steel-restole/
+├── crates/
+│   ├── steel-core/        # vendored steel v3 core, zkVM-agnostic, renamed
+│   │                      # (host feature keeps RPC preflight, shared by all backends)
+│   ├── steel-op/          # (later) vendored op-steel
+│   └── steel-guest/       # GuestIo abstraction + input decode + journal encode helpers
+├── backends/
+│   ├── risc0/             # steel-risc0: env::read / commit_slice glue + patch template
+│   ├── ziren/             # steel-ziren: zkm_zkvm::io glue + ziren-patches template
+│   └── airbender/         # steel-airbender: CSR/oracle IO glue + delegation helpers
+├── contracts/             # Steel.sol verifier, unchanged from upstream
+├── conformance/           # cross-zkVM fixture tests (see Phase 5)
+└── PORTING.md             # the backend interface doc ("how to plug in a new zkVM")
+```
+
+`steel-guest` is intentionally tiny — the porting surface:
+
+- `fn read_input<T: DeserializeOwned>() -> T` (byte blob → bincode; risc0/ziren may
+  use their native typed reads)
+- `fn commit_journal(&[u8])` (raw bytes → public values/journal)
+- documented hash-acceleration requirements (patched `sha3`/`tiny-keccak`, `sha2`)
+
+PORTING.md is the deliverable that makes "newer zkVMs plug right in" true: it
+specifies the three seams above as the complete backend contract.
+
+## Phases
+
+### Phase 0 — Vendor & rename
+- Copy `crates/steel` (+ `contracts/`, license) from `~/Code/3rdparty/steel` at a
+  pinned commit into `crates/steel-core`; record upstream SHA in `VENDORED.md`.
+- Rename crate; keep module structure/API identical. Workspace setup, toolchain pins.
+- `cargo check --all-features` on host.
+
+### Phase 1 — risc0 backend (reference implementation)
+- Guest: binary crate per `~/.agents/docs/risc0-rust-setup.md`
+  (`risc0-zkvm 3.0.6`, `default-features = false, features = ["std"]`,
+  `risc0_build::embed_methods()`, getrandom custom cfg, guest logic in lib crates).
+- Glue: `env::read::<EthEvmInput>()` → `into_env(ChainSpec)` → `commit_slice`.
+- Patches: `sha2`/`sha3` from `risc0/RustCrypto-hashes` (keccak precompile, risc0
+  ≥1.2.1). Ensure `alloy-primitives` resolves its keccak through the patched crate
+  (keccak-asm only activates on x86_64/aarch64, so riscv32 guests fall back
+  automatically — verify in the lockfile).
+- Iterate with `default_executor()`; real receipt via ExternalProver/`r0vm` (no full
+  Xcode on this machine — CLT lacks `metal`; r0vm CPU path works, ~8s small proofs).
+
+### Phase 2 — Extract `steel-guest`, no_std audit
+- Factor Phase-1 guest code so risc0 specifics live only in `backends/risc0`.
+- Make `steel-core` `no_std` + `alloc`: feature-gate `std` (host-only), alloy `std`
+  features off for guest, revm `default-features = false` (already; c-kzg already
+  dropped upstream), collections from `alloc`, check `thiserror`/`once_cell` no_std
+  paths. Ziren guests are `#![no_std]` per ZKM docs; Airbender is no_std-only.
+- Verify steel-core typechecks for `riscv32im` and `mipsel` targets with no zkVM dep.
+
+### Phase 3 — Ziren backend
+- Glue: `zkm_zkvm::entrypoint!`, `zkm_zkvm::io::{read, commit_slice}` (bincode stream,
+  same as risc0 semantically).
+- Patches: ziren-patches `sha3` (keccak_sponge syscall) + `sha2` (sha256_extend);
+  confirm patched versions match resolved versions in Cargo.lock (Ziren warns on
+  unused patches).
+- Host: `ZKMStdin` writes the bincode-serialized `EthEvmInput` from the shared
+  steel-core host preflight.
+- Note: a `ziren-5fe8aba22f6693c7` cargo git db exists on this machine (empty refs) —
+  prior Ziren exposure; pin the current Ziren release (ZKM rebrand) explicitly.
+
+### Phase 4 — Airbender backend (spike first)
+- Spike: minimal Rust guest on zksync-airbender (`docs/writing_programs.md`):
+  no_std, input via the non-determinism oracle / CSR reads, output to the designated
+  memory region/registers. Confirm the guest-program → proof flow end to end.
+- Hashes: delegation circuits via CSR `0x7c0` — BLAKE2s native; **verify keccak
+  delegation availability/cost** in zksync-airbender (zksync-os uses one for the EVM
+  keccak precompile). Fallback: pure-Rust keccak for v1 (slow but correct), upgrade
+  to delegation later. sha256 delegation for beacon SSZ — same check.
+- Journal: ABI-encoded commitment bytes into public outputs; document the mapping.
+
+### Phase 5 — Conformance harness
+- Host generates one fixture (pinned Sepolia/mainnet block, several storage/log
+  reads + a historical EIP-2935 commitment + a beacon-root commitment), serializes
+  `EthEvmInput` once (bincode).
+- Each backend's guest consumes the identical bytes; assert **identical 96-byte
+  journals** on all backends, and identical revm call results.
+- risc0 runs natively (executor). Ziren/Airbender toolchains: prefer Colima
+  containers for Linux tooling per AGENTS.md (fail-closed if a required emulated
+  feature is missing; no host-substitution claims).
+- Solidity-side: run existing Steel.sol Foundry tests against a recorded journal.
+
+### Phase 6 — Docs
+- `PORTING.md`: the three-seam backend contract + checklist (IO, journal, keccak,
+  sha256, target triple, patch table), with risc0/Ziren/Airbender as worked examples.
+- README: status matrix per backend (blockhash / EIP-2935 / beacon commitments).
+
+## Risks / open questions
+
+- **Airbender guest ergonomics** are the least turnkey (CSR/oracle IO vs. serde
+  streams); Phase 4 spike de-risks before committing to the full backend.
+- **keccak delegation on Airbender**: must confirm against zksync-airbender source;
+  cost model unknown until measured.
+- **Input serialization**: standardize on bincode for the cross-backend fixture;
+  steel's serde impls have bincode roundtrip tests for headers/EIP-2718 — extend
+  coverage to full `EthEvmInput` including alloy-trie proof nodes.
+- **Beacon commitments** need sha256 fast paths everywhere; if a backend lacks one,
+  ship blockhash/EIP-2935 commitments first, beacon later.
+- **op-steel** (`steel-op`) is a follow-up; same seams, op-revm chain specs.
+
+## Versioning announcements
+
+- All new crates (`steel-core`, `steel-guest`, `steel-risc0`, `steel-ziren`,
+  `steel-airbender`) start at **0.0.1** per global policy — none are published under
+  these names.
+- The vendored core is a fork of unpublished-on-crates.io upstream (steel v3.0.0+,
+  git-only); renaming + 0.0.1 avoids any impression of superseding upstream releases.
+- Solidity contracts are vendored unmodified; no protocol version change — the
+  journal/commitment ABI is byte-identical to upstream Steel v3.
