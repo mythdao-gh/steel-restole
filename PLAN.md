@@ -23,10 +23,17 @@ state, sync, verifier) is pure alloy + revm + serde; the only `risc0` strings ar
 doc-comment crate names. Coupling to a zkVM exists at exactly **three seams**, all in
 example guest code, not in the library:
 
-1. **Input seam** — guest reads `EthEvmInput` (risc0: `env::read()`; Ziren:
-   `zkm_zkvm::io::read()`; both bincode-based serde streams).
+1. **Input seam** — guest reads the proof-carrying input (upstream `EthEvmInput`).
+   Serialization here is **backend-pluggable, defaulting to CBOR** for production VM
+   wire format (canonical, self-describing, `no_std`-friendly via `ciborium`); each
+   backend may *additionally* expose its native API (risc0 `env::read`, Ziren
+   `zkm_zkvm::io::read`) as an opt-in. **Postcard is used in tests/conformance
+   fixtures** (compact, `no_std`, schema-less serde) so cross-backend fixtures stay
+   small and comparable without dragging CBOR tooling into the test harness.
 2. **Journal seam** — guest commits `env::commit_slice(&commitment.abi_encode())`
-   (96 bytes: `(uint256 id, bytes32 digest, bytes32 configID)`).
+   (96 bytes: `(uint256 id, bytes32 digest, bytes32 configID)`). Journal bytes stay
+   ABI-encoded regardless of input serialization — that format is the on-chain
+   contract with `Steel.sol` and never changes.
 3. **Hash acceleration seam** — keccak256 dominates (MPT proofs, header/tx/receipt
    hashing); sha256 needed for beacon SSZ (`tree_hash`). Each target zkVM accelerates
    these differently, but all via patched RustCrypto crates or a syscall/delegation.
@@ -73,8 +80,10 @@ steel-restole/
 
 `steel-guest` is intentionally tiny — the porting surface:
 
-- `fn read_input<T: DeserializeOwned>() -> T` (byte blob → bincode; risc0/ziren may
-  use their native typed reads)
+- `fn read_input<T: DeserializeOwned>() -> T` — decodes the input blob; default
+  decoder is CBOR (`ciborium`), with the backend's native serde API as an opt-in
+  override. The serialized *shape* of `EthEvmInput` is part of `steel-core` (serde
+  impls), only the wire codec varies per backend.
 - `fn commit_journal(&[u8])` (raw bytes → public values/journal)
 - `fn state_syscall(access_set) -> proof_input` — backend host extension that turns a
   guest-recorded state-access set into validated EIP-1186 proofs (see seam 4)
@@ -143,9 +152,14 @@ specifies the three seams above as the complete backend contract.
 ### Phase 5 — Conformance harness
 - Host generates one fixture (pinned Sepolia/mainnet block, several storage/log
   reads + a historical EIP-2935 commitment + a beacon-root commitment), serializes
-  `EthEvmInput` once (bincode).
-- Each backend's guest consumes the identical bytes; assert **identical 96-byte
-  journals** on all backends, and identical revm call results.
+  the input with **postcard** (`postcard::to_allocvec`/`from_bytes`) — the standard
+  test-harness codec.
+- Each backend's guest consumes the identical postcard bytes (backends decode with
+  their configured codec; conformance forces postcard so fixtures are
+  cross-comparable); assert **identical 96-byte journals** on all backends, and
+  identical revm call results.
+- A separate production-mode check runs one backend end-to-end with the CBOR default
+  to prove codec swap-ability.
 - risc0 runs natively (executor). Ziren/Airbender toolchains: prefer Colima
   containers for Linux tooling per AGENTS.md (fail-closed if a required emulated
   feature is missing; no host-substitution claims).
@@ -162,9 +176,12 @@ specifies the three seams above as the complete backend contract.
   streams); Phase 4 spike de-risks before committing to the full backend.
 - **keccak delegation on Airbender**: must confirm against zksync-airbender source;
   cost model unknown until measured.
-- **Input serialization**: standardize on bincode for the cross-backend fixture;
-  steel's serde impls have bincode roundtrip tests for headers/EIP-2718 — extend
-  coverage to full `EthEvmInput` including alloy-trie proof nodes.
+- **Input serialization**: default production codec is **CBOR** (self-describing,
+  canonical); **postcard** for tests/conformance fixtures; native VM serde APIs
+  available as opt-in overrides. steel's existing bincode roundtrip tests for
+  headers/EIP-2718 are extended to postcard + CBOR roundtrips covering the full
+  input type including alloy-trie proof nodes — serde impls must be codec-agnostic
+  (no `serialize_bytes` length-prefix assumptions that differ across codecs).
 - **Beacon commitments** need sha256 fast paths everywhere; if a backend lacks one,
   ship blockhash/EIP-2935 commitments first, beacon later.
 - **RPC reachability**: chain-state access now funnels through each backend's
