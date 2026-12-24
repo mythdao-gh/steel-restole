@@ -59,6 +59,9 @@ steel-restole/
   use their native typed reads)
 - `fn commit_journal(&[u8])` (raw bytes → public values/journal)
 - documented hash-acceleration requirements (patched `sha3`/`tiny-keccak`, `sha2`)
+- host-side: drive `steel-core`'s shared preflight (`EvmEnv::builder().rpc(...)` →
+  `Contract::preflight(...)` → `into_input()`) and hand the bytes to the VM's stdin;
+  no RPC or state access from inside the guest
 
 PORTING.md is the deliverable that makes "newer zkVMs plug right in" true: it
 specifies the three seams above as the complete backend contract.
@@ -105,7 +108,9 @@ specifies the three seams above as the complete backend contract.
 ### Phase 4 — Airbender backend (spike first)
 - Spike: minimal Rust guest on zksync-airbender (`docs/writing_programs.md`):
   no_std, input via the non-determinism oracle / CSR reads, output to the designated
-  memory region/registers. Confirm the guest-program → proof flow end to end.
+  memory region/registers. Confirm the guest-program → proof flow end to end. The
+  oracle feeds the same host-preflighted input bytes as the other backends — no
+  guest-side RPC exists here either.
 - Hashes: delegation circuits via CSR `0x7c0` — BLAKE2s native; **verify keccak
   delegation availability/cost** in zksync-airbender (zksync-os uses one for the EVM
   keccak precompile). Fallback: pure-Rust keccak for v1 (slow but correct), upgrade
@@ -139,6 +144,10 @@ specifies the three seams above as the complete backend contract.
   coverage to full `EthEvmInput` including alloy-trie proof nodes.
 - **Beacon commitments** need sha256 fast paths everywhere; if a backend lacks one,
   ship blockhash/EIP-2935 commitments first, beacon later.
+- **RPC reachability**: all chain-state access funnels through the host preflight's
+  `ProviderDb`; backends never add guest-side network deps, but every backend's host
+  harness inherits steel-core's RPC provider requirements (archive data for
+  historical blocks, `eth_getProof` support, beacon endpoint for beacon commitments).
 - **op-steel** (`steel-op`) is a follow-up; same seams, op-revm chain specs.
 
 ## Versioning announcements
