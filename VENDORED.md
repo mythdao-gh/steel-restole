@@ -22,3 +22,20 @@
 Dependency versions in the workspace `Cargo.toml` track the upstream workspace at
 the pinned commit (alloy 2.0 / revm 38 / alloy-trie 0.8 / lighthouse-types
 `ca16245...`).
+
+## Backend toolchains
+
+- **risc0** (root workspace, stable): `risc0-zkvm` 3.2.x, r0vm 3.2.0 (`rzup`), guest target
+  `riscv32im-risc0-zkvm-elf`; the guest crate has its own `.cargo/config.toml`
+  (`getrandom_backend="custom"`).
+- **Ziren** (`backends/ziren`, a **separate workspace** — nightly + the `zkm` toolchain):
+  `zkm-zkvm` requires `#![feature(asm_experimental_arch)]`, so it cannot build on stable
+  and is kept out of the root workspace. Setup:
+  - Install the Ziren toolchain via `zkmup` (local `~/.zkm-toolchain`), and link it as a
+    rustup toolchain named `zkm` (which `zkm-build` invokes to compile the guest ELF):
+    `rustup toolchain link zkm ~/.zkm-toolchain/rust-toolchain-<host>-<date>`.
+  - Build/test with nightly: `RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo test -p zkm-guest-methods`.
+  - Guest target: `mipsel-zkm-zkvm-elf` (zkMIPS), ELF embedded via `zkm-build` +
+    `include_elf!`.
+  - Ziren's guest stdlib links `std` (its crates use `std::io`), so the Ziren backend uses
+    `steel-core` in `std` mode, not `no_std`.

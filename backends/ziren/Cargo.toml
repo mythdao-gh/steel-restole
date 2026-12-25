@@ -1,0 +1,19 @@
+# The Ziren backend builds on nightly (zkm-zkvm uses `#![feature(asm_experimental_arch)]`
+# and the Ziren guest target `mipsel-zkm-zkvm-elf` is provided by the `zkm` toolchain).
+# It is a separate workspace so the root workspace (steel-core + risc0 backend) stays
+# buildable on stable.
+[workspace]
+resolver = "2"
+members = ["core", "host", "methods"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+steel-core = { path = "../../crates/steel-core", default-features = false }
+alloy = { version = "2.0", default-features = false }
+alloy-primitives = { version = "1.5", default-features = false }
+alloy-sol-types = { version = "1.5", default-features = false }
+anyhow = { version = "1.0", default-features = false }
+tokio = { version = "1.35" }

@@ -1,0 +1,15 @@
+[package]
+name = "steel-ziren-host"
+description = "Ziren host harness for steel-core: RPC-backed state-oracle hook registration."
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+steel-core = { workspace = true, features = ["host", "codec-postcard"] }
+steel-ziren-core = { path = "../core" }
+zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-sdk" }
+zkm-core-executor = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-core-executor" }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+anyhow = { workspace = true }

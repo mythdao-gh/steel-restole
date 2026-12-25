@@ -1,0 +1,24 @@
+[package]
+name = "zkm-guest-methods"
+description = "Ziren host methods crate embedding the steel demo guest ELF (E2E test)."
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[build-dependencies]
+zkm-build = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-build" }
+
+[dependencies]
+steel-guest-test = { path = "../../../crates/steel-guest-test" }
+
+[dev-dependencies]
+steel-core = { workspace = true, features = ["host"] }
+steel-ziren-core = { path = "../core" }
+steel-ziren-host = { path = "../host" }
+zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-sdk" }
+alloy = { workspace = true, features = ["node-bindings"] }
+alloy-primitives = { workspace = true }
+alloy-sol-types = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }
