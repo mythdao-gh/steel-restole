@@ -15,9 +15,9 @@
 use crate::{MerkleTrie, StateAccount};
 use alloy_primitives::{Address, B256, U256, keccak256};
 use alloy_rpc_types::EIP1186AccountProofResponse;
+use core::convert::Infallible;
 use revm::{Database, bytecode::Bytecode, context::DBErrorMarker, state::AccountInfo};
 use serde::{Deserialize, Serialize};
-use std::convert::Infallible;
 
 /// Possible errors that can occur within a [SingleContractState] contract execution.
 #[derive(Debug, thiserror::Error)]

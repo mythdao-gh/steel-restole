@@ -14,11 +14,11 @@
 
 //! Handling different blockchain specifications.
 use crate::EvmSpecId;
+use alloc::collections::BTreeMap;
 use alloy_primitives::{B256, BlockNumber, BlockTimestamp, ChainId};
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, digest::Output};
-use std::collections::BTreeMap;
 
 /// The condition at which a fork is activated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

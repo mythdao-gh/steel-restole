@@ -15,14 +15,20 @@
 #![cfg_attr(not(doctest), doc = include_str!("../README.md"))]
 #![deny(rustdoc::broken_intra_doc_links)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+// The guest build is `no_std` + `alloc`; the `std` feature enables the host-side tooling.
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
 
 /// Re-export of [alloy], provided to ensure that the correct version of the types used in the
 /// public API are available in case multiple versions of [alloy] are in use.
+use alloc::vec::Vec;
 #[cfg(feature = "host")]
 pub use alloy;
 pub use revm;
 
 use ::serde::{Deserialize, Serialize};
+use alloc::format;
 use alloy_consensus::TxReceipt;
 use alloy_eips::Encodable2718;
 use alloy_evm::{Database, Evm, EvmError, IntoTxEnv};
@@ -32,11 +38,11 @@ use alloy_primitives::{
 use alloy_rpc_types::Filter;
 use alloy_sol_types::SolValue;
 use config::ChainSpec;
+use core::{error::Error, fmt, fmt::Debug, hash::Hash};
 use revm::{
     Database as RevmDatabase,
     context::{BlockEnv, result::HaltReasonTr},
 };
-use std::{error::Error, fmt, fmt::Debug, hash::Hash};
 
 pub mod account;
 pub mod beacon;

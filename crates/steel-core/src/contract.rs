@@ -13,11 +13,13 @@
 // limitations under the License.
 
 use crate::{EvmFactory, GuestEvmEnv, state::WrapStateDb};
+#[cfg(feature = "host")]
+use alloc::format;
 use alloy_evm::Evm;
 use alloy_primitives::{Address, Bytes};
 use alloy_sol_types::{SolCall, SolError, SolType, sol_data};
+use core::{fmt::Debug, marker::PhantomData};
 use revm::context::result::{ExecutionResult, ResultAndState, SuccessReason};
-use std::{fmt::Debug, marker::PhantomData};
 
 /// Represents a contract instance for interacting with EVM environments.
 ///

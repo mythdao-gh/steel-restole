@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::fmt::Debug;
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt::Debug;
 
 use alloy_primitives::{B256, b256, keccak256, map::B256HashMap};
 use alloy_rlp::{BufMut, Decodable, EMPTY_STRING_CODE, Encodable, Header, PayloadView};

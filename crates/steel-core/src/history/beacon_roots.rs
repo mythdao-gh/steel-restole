@@ -14,6 +14,8 @@
 
 use super::state::Error;
 use crate::history::SingleContractState;
+#[cfg(feature = "host")]
+use alloc::vec;
 use alloy_primitives::{Address, B256, U256, address, b256, uint};
 use revm::Database;
 

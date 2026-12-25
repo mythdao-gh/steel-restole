@@ -572,7 +572,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9a9857ae524d911c42c1e08b99f5f75c5d074a4762e25065761a4630ce4c15a"
 dependencies = [
  "alloy-primitives",
- "alloy-rpc-types-engine",
  "alloy-rpc-types-eth",
  "alloy-serde 2.9.1",
  "serde",
@@ -617,7 +616,6 @@ dependencies = [
  "alloy-rlp",
  "alloy-serde 2.9.1",
  "derive_more",
- "rand 0.8.8",
  "serde",
  "strum",
 ]
@@ -6319,6 +6317,7 @@ dependencies = [
  "alloy-primitives",
  "alloy-rlp",
  "alloy-rpc-types",
+ "alloy-rpc-types-eth",
  "alloy-sol-types",
  "alloy-trie 0.8.1",
  "anyhow",
@@ -6328,6 +6327,7 @@ dependencies = [
  "delegate",
  "enumn",
  "log",
+ "once_cell",
  "postcard",
  "reqwest 0.13.5",
  "revm",

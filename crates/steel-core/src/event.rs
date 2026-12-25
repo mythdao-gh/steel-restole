@@ -13,13 +13,16 @@
 // limitations under the License.
 
 //! Types related to event queries.
+#[cfg(feature = "host")]
+use alloc::format;
+use alloc::vec::Vec;
 pub use alloy_rpc_types::{Topic, ValueOrArray};
 
 use crate::{EvmBlockHeader, EvmDatabase, EvmFactory, GuestEvmEnv, state::WrapStateDb};
 use alloy_primitives::{Address, Bloom, Log, Sealed};
 use alloy_rpc_types::{Filter, FilteredParams};
 use alloy_sol_types::SolEvent;
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 /// Represents an EVM event query.
 ///

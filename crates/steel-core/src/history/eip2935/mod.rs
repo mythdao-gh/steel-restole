@@ -14,6 +14,9 @@
 
 //! Types related to commitments to a historical state relying on EIP-2935.
 
+#[cfg(feature = "host")]
+use alloc::format;
+use alloc::vec::Vec;
 use alloy_primitives::{B256, Sealed, U256};
 use history_storage::HistoryStorageContract;
 use serde::{Deserialize, Serialize};

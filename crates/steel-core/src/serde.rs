@@ -13,17 +13,19 @@
 // limitations under the License.
 
 //! Serde related helpers.
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 use alloy_eips::{
     Typed2718,
     eip2718::{Eip2718Envelope, Encodable2718},
 };
 use alloy_primitives::{B256, Sealable, Sealed, bytes::BufMut, hex, keccak256};
 use alloy_rlp::{Decodable, Encodable};
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use std::{
+use core::{
     fmt::{self, Debug},
     ops,
 };
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 /// An efficient wrapper for header types that do not support serde serialization.
 ///

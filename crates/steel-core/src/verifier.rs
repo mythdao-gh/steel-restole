@@ -16,6 +16,8 @@ use crate::{
     Commitment, CommitmentVersion, EvmBlockHeader, EvmFactory, EvmSpecId, GuestEvmEnv,
     precompiles::{BeaconRootsContract, HistoryStorageContract},
 };
+#[cfg(feature = "host")]
+use alloc::format;
 use alloy_primitives::{B256, BlockNumber, U256};
 use anyhow::ensure;
 

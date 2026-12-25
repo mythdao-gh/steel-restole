@@ -12,22 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use alloc::vec;
+use alloc::vec::Vec;
 pub use alloy_consensus::TrieAccount as StateAccount;
 
 use crate::{event, mpt::MerkleTrie};
+use alloc::rc::Rc;
 use alloy_primitives::{
     Address, B256, Bytes, Log, Sealed, U256, keccak256,
     map::{AddressHashMap, B256HashMap, HashMap},
 };
 use alloy_rpc_types::Filter;
+use core::{
+    convert::Infallible,
+    fmt::{self, Debug},
+};
 use revm::{
     Database as RevmDatabase,
     state::{AccountInfo, Bytecode},
-};
-use std::{
-    convert::Infallible,
-    fmt::{self, Debug},
-    rc::Rc,
 };
 
 /// A simple MPT-based read-only EVM database implementation.

@@ -18,10 +18,12 @@ use crate::{
     config::{ChainSpec, ForkCondition},
     serde::{Eip2718Wrapper, RlpHeader},
 };
+use alloc::collections::BTreeMap;
 use alloy_consensus::{Eip658Value, TxReceipt};
 use alloy_eips::{Encodable2718, Typed2718, eip4844, eip7691};
 use alloy_evm::{Database, EthEvmFactory as AlloyEthEvmFactory, EvmFactory as AlloyEvmFactory};
 use alloy_primitives::{Address, B256, BlockNumber, Bloom, Bytes, TxKind, U256};
+use core::error::Error as StdError;
 use delegate::delegate;
 use revm::{
     context::{BlockEnv, CfgEnv, TxEnv},
@@ -30,7 +32,32 @@ use revm::{
     primitives::hardfork::SpecId,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, error::Error as StdError, sync::LazyLock};
+/// A minimal `Lazy` for `no_std` + `std`: backed by `once_cell::race::OnceBox`.
+///
+/// `once_cell::sync::Lazy` needs `std`; `race::OnceBox` works everywhere `alloc` does.
+pub struct Lazy<T> {
+    cell: once_cell::race::OnceBox<T>,
+    init: fn() -> T,
+}
+
+impl<T> Lazy<T> {
+    /// Creates a new lazily-initialized static with the given initializer.
+    pub const fn new(init: fn() -> T) -> Self {
+        Self {
+            cell: once_cell::race::OnceBox::new(),
+            init,
+        }
+    }
+}
+
+impl<T> core::ops::Deref for Lazy<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.cell
+            .get_or_init(|| alloc::boxed::Box::new((self.init)()))
+    }
+}
 
 /// [ChainSpec] for Ethereum.
 pub type EthChainSpec = ChainSpec<SpecId>;
@@ -51,7 +78,7 @@ macro_rules! define_chain_specs {
     ($($(#[$meta:meta])* $name:ident { chain_id: $id:literal, forks: $forks:expr $(,)? })*) => {
         $(
             $(#[$meta])*
-            pub static $name: LazyLock<EthChainSpec> = LazyLock::new(|| EthChainSpec {
+            pub static $name: Lazy<EthChainSpec> = Lazy::new(|| EthChainSpec {
                 chain_id: $id,
                 forks: BTreeMap::from($forks),
             });

@@ -14,9 +14,10 @@
 
 //! Types related to commitments to the beacon block root.
 use crate::{BlockHeaderCommit, Commitment, CommitmentVersion, ComposeInput, merkle};
+use alloc::vec::Vec;
 use alloy_primitives::{B256, Sealed};
+use core::fmt;
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 #[cfg(feature = "host")]
 pub(crate) mod host;

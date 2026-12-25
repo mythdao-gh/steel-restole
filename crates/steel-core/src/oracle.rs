@@ -37,16 +37,20 @@ use crate::{
     ethereum::{EthBlockHeader, EthCallError, EthChainSpec, EthEvmFactory, EthEvmInput},
     state::{StateDb, WrapStateDb},
 };
-use alloy_primitives::{Address, B256, Bytes, Log, Sealable, Sealed, U256};
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
+use alloy_primitives::{Address, B256, Bytes, Log, Sealable, Sealed, U256, map::HashMap};
 use alloy_rpc_types::Filter;
 use alloy_sol_types::{SolCall, SolType};
+use core::{convert::Infallible, fmt::Debug, marker::PhantomData};
 use revm::{
     Database as RevmDatabase,
     context::result::{ExecutionResult, ResultAndState, SuccessReason},
     state::{AccountInfo, Bytecode},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::HashMap, convert::Infallible, fmt::Debug, marker::PhantomData};
 
 /// Block identifier for [`EthOracleEnv::init`] requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -114,7 +118,7 @@ pub enum OracleResponse {
 }
 
 impl Debug for OracleResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Init { header, commit } => f
                 .debug_struct("Init")
@@ -226,7 +230,7 @@ struct OracleDb<T, C> {
 }
 
 impl<T, C> Debug for OracleDb<T, C> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("OracleDb")
             .field("block", &self.block)
             .field("accounts", &self.accounts.len())
@@ -240,10 +244,10 @@ impl<T: OracleTransport, C: OracleCodec> OracleDb<T, C> {
         Self {
             transport,
             block,
-            accounts: HashMap::new(),
-            storage: HashMap::new(),
-            contracts: HashMap::new(),
-            block_hashes: HashMap::new(),
+            accounts: Default::default(),
+            storage: Default::default(),
+            contracts: Default::default(),
+            block_hashes: Default::default(),
             _codec: PhantomData,
         }
     }

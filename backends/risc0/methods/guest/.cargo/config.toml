@@ -1,0 +1,4 @@
+# risc0's guest target has no default `getrandom` backend; risc0-zkvm-platform
+# supplies a custom one selected by this cfg.
+[target.riscv32im-risc0-zkvm-elf]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

@@ -20,7 +20,8 @@ alloy-eips = { workspace = true }
 alloy-evm = { workspace = true }
 alloy-primitives = { workspace = true, features = ["rlp", "serde", "map"] }
 alloy-rlp = { workspace = true }
-alloy-rpc-types = { workspace = true }
+alloy-rpc-types = { workspace = true, features = ["eth"] }
+alloy-rpc-types-eth = { workspace = true }
 alloy-sol-types = { workspace = true }
 alloy-trie = { workspace = true, features = ["serde"] }
 anyhow = { workspace = true }
@@ -30,12 +31,13 @@ delegate = { workspace = true }
 enumn = { workspace = true }
 lighthouse-types = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
+once_cell = { workspace = true }
 reqwest = { version = ">=0.12, <0.14", default-features = false, features = ["query"], optional = true }
 revm = { workspace = true, features = ["optional_balance_check", "optional_block_gas_limit", "optional_eip3607", "optional_no_base_fee", "serde"] }
-serde = { workspace = true }
+serde = { workspace = true, features = ["alloc", "derive"] }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true }
-thiserror = { workspace = true, features = ["default"] }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 tree_hash = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
@@ -53,7 +55,9 @@ test-log = { workspace = true }
 default = ["codec-cbor"]
 codec-cbor = ["dep:ciborium"]
 codec-postcard = ["dep:postcard"]
+# Host-side tooling (RPC preflight, oracle host, beacon client). Implies `std`.
 host = [
+    "std",
     "dep:alloy",
     "dep:context_deserialize",
     "dep:lighthouse-types",
@@ -63,6 +67,21 @@ host = [
     "dep:serde_json",
     "dep:tokio",
     "dep:url",
+]
+std = [
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-evm/std",
+    "alloy-primitives/std",
+    "alloy-rlp/std",
+    "alloy-rpc-types-eth/std",
+    "alloy-sol-types/std",
+    "alloy-trie/std",
+    "anyhow/std",
+    "revm/std",
+    "sha2/std",
+    "thiserror/std",
+    "once_cell/std",
 ]
 reqwest-native-tls = ["alloy?/reqwest-native-tls"]
 reqwest-rustls-tls = ["alloy?/reqwest-rustls-tls"]

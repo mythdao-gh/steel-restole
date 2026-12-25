@@ -17,9 +17,10 @@ use crate::{
     GuestEvmEnv, MerkleTrie, config::ChainSpec, state::StateDb,
 };
 use ::serde::{Deserialize, Serialize};
+use alloc::vec::Vec;
 use alloy_consensus::TxReceipt;
 use alloy_primitives::{B256, Bytes, Sealable, Sealed, map::HashMap};
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 /// Input committing to the corresponding execution block hash.
 #[derive(Clone, Serialize, Deserialize)]

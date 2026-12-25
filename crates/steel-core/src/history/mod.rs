@@ -14,6 +14,9 @@
 
 //! Types related to commitments to a historical state relying on EIP-4788.
 
+#[cfg(feature = "host")]
+use alloc::format;
+use alloc::vec::Vec;
 use alloy_primitives::{B256, Sealed, U256};
 use beacon::{BeaconCommit, GeneralizedBeaconCommit, STATE_ROOT_LEAF_INDEX};
 use beacon_roots::BeaconRootsContract;
