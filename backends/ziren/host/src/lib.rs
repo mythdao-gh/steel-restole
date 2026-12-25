@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use steel_core::{
     ethereum::EthChainSpec,
     host::EthOracle,
-    oracle::{OracleCodec, OracleQuery, OracleResponse, PostcardCodec},
+    oracle::{CborCodec, OracleCodec, OracleQuery, OracleResponse},
 };
 use zkm_core_executor::{ExecutionError, HookEnv};
 
@@ -58,14 +58,14 @@ impl<P: Provider<alloy::network::Ethereum> + Clone + Send + Sync + 'static> EthO
     {
         let oracle = Arc::clone(&self.oracle);
         move |_env: HookEnv, from_guest: &[u8]| -> Result<Vec<Vec<u8>>, ExecutionError> {
-            let query: OracleQuery = PostcardCodec::decode(from_guest)
+            let query: OracleQuery = CborCodec::decode(from_guest)
                 .map_err(|_| ExecutionError::InvalidSyscallUsage(0))?;
             let response: OracleResponse = oracle
                 .lock()
                 .map_err(|_| ExecutionError::InvalidSyscallUsage(1))?
                 .handle_query(query)
                 .map_err(|_| ExecutionError::InvalidSyscallUsage(1))?;
-            let bytes = PostcardCodec::encode(&response)
+            let bytes = CborCodec::encode(&response)
                 .map_err(|_| ExecutionError::InvalidSyscallUsage(2))?;
             Ok(vec![bytes])
         }

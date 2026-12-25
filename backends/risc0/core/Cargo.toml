@@ -6,8 +6,8 @@ edition = "2024"
 license = "Apache-2.0"
 
 [features]
-default = ["codec-postcard"]
-codec-postcard = ["steel-core/codec-postcard"]
+default = ["codec-cbor"]
+codec-cbor = ["steel-core/codec-cbor"]
 
 [dependencies]
 steel-core = { workspace = true }

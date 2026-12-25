@@ -97,7 +97,7 @@ impl Risc0OracleTransport {
 pub fn init(
     chain_spec: EthChainSpec,
     block: OracleBlockId,
-) -> Result<EthOracleEnv<Risc0OracleTransport, steel_core::oracle::PostcardCodec>, OracleError> {
+) -> Result<EthOracleEnv<Risc0OracleTransport, steel_core::oracle::CborCodec>, OracleError> {
     EthOracleEnv::init(chain_spec, block, Risc0OracleTransport)
 }
 

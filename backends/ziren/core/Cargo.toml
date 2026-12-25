@@ -6,8 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["codec-postcard"]
-codec-postcard = ["steel-core/codec-postcard"]
+default = ["codec-cbor"]
+codec-cbor = ["steel-core/codec-cbor"]
 # Ziren guests link std (its crates use std::io), so steel-core runs in std mode there.
 std = ["steel-core/std"]
 

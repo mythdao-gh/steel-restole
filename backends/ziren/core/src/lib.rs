@@ -63,11 +63,11 @@ impl OracleTransport for ZirenOracleTransport {
 /// This is phase 1 of the guest program: after running the app closure against the returned
 /// environment (recording), call [`EthOracleEnv::finalize`] and re-run the app against the
 /// validated environment before committing the journal.
-#[cfg(feature = "codec-postcard")]
+#[cfg(feature = "codec-cbor")]
 pub fn init(
     chain_spec: EthChainSpec,
     block: OracleBlockId,
-) -> Result<EthOracleEnv<ZirenOracleTransport, steel_core::oracle::PostcardCodec>, OracleError> {
+) -> Result<EthOracleEnv<ZirenOracleTransport, steel_core::oracle::CborCodec>, OracleError> {
     EthOracleEnv::init(chain_spec, block, ZirenOracleTransport)
 }
 

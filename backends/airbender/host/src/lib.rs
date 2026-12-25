@@ -33,7 +33,7 @@ use riscv_transpiler::oracle::{
 use steel_core::{
     ethereum::EthChainSpec,
     host::EthOracle,
-    oracle::{OracleCodec, OracleQuery, OracleResponse, PostcardCodec},
+    oracle::{CborCodec, OracleCodec, OracleQuery, OracleResponse},
 };
 
 /// Query ID of the steel state oracle (must match `steel_airbender_core::STEEL_STATE_QUERY_ID`).
@@ -73,13 +73,13 @@ impl<P: Provider<alloy::network::Ethereum> + Clone> OracleQueryProcessor for Eth
         // the input word is the guest address of the framed request
         let request = read_framed(memory, input_word as u32)
             .expect("guest state-oracle request must be framed in memory");
-        let query: OracleQuery = PostcardCodec::decode(&request)
+        let query: OracleQuery = CborCodec::decode(&request)
             .expect("guest state-oracle request must decode as an OracleQuery");
         let response: OracleResponse = self
             .oracle
             .handle_query(query)
             .expect("state oracle failed to answer the query");
-        let bytes = PostcardCodec::encode(&response).expect("oracle response must encode");
+        let bytes = CborCodec::encode(&response).expect("oracle response must encode");
         respond_to_every_target(
             mode,
             frame_words(&bytes),

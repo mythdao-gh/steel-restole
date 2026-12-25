@@ -6,10 +6,10 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["codec-postcard"]
-codec-postcard = ["steel-core/codec-postcard"]
+default = ["codec-cbor"]
+codec-cbor = ["steel-core/codec-cbor"]
 
 [dependencies]
-steel-core = { workspace = true, features = ["codec-postcard"] }
+steel-core = { workspace = true, features = ["codec-cbor"] }
 airbender-rt = { workspace = true }
 alloy-primitives = { workspace = true }

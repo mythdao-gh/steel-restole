@@ -27,7 +27,7 @@ use std::{cell::RefCell, rc::Rc};
 use steel_core::{
     ethereum::EthChainSpec,
     host::EthOracle,
-    oracle::{OracleCodec, OracleQuery, OracleResponse, PostcardCodec},
+    oracle::{CborCodec, OracleCodec, OracleQuery, OracleResponse},
 };
 
 /// Maximum payload bytes per syscall frame (mirrors the guest's limit, ≤ risc0's
@@ -78,10 +78,10 @@ impl<P: Provider<alloy::network::Ethereum> + Clone + 'static> EthOracleRisc0<P> 
                 if !from_guest.is_empty() {
                     // frame 0: the request. Compute the full response and split it into chunks.
                     let query: OracleQuery =
-                        PostcardCodec::decode(&from_guest).map_err(|err| anyhow::anyhow!(err))?;
+                        CborCodec::decode(&from_guest).map_err(|err| anyhow::anyhow!(err))?;
                     let response: OracleResponse = oracle.borrow_mut().handle_query(query)?;
                     let bytes =
-                        PostcardCodec::encode(&response).map_err(|err| anyhow::anyhow!(err))?;
+                        CborCodec::encode(&response).map_err(|err| anyhow::anyhow!(err))?;
                     let chunks: Vec<Vec<u8>> =
                         bytes.chunks(FRAME_SIZE).map(<[u8]>::to_vec).collect();
                     let sizes: Vec<u8> = chunks

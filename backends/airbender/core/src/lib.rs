@@ -111,11 +111,11 @@ fn deframe_words(words: &[u32]) -> Vec<u8> {
 /// This is phase 1 of the guest program: after running the app closure against the returned
 /// environment (recording), call [`EthOracleEnv::finalize`] and re-run the app against the
 /// validated environment before committing the journal.
-#[cfg(feature = "codec-postcard")]
+#[cfg(feature = "codec-cbor")]
 pub fn init(
     chain_spec: EthChainSpec,
     block: OracleBlockId,
-) -> Result<EthOracleEnv<AirbenderOracleTransport, steel_core::oracle::PostcardCodec>, OracleError>
+) -> Result<EthOracleEnv<AirbenderOracleTransport, steel_core::oracle::CborCodec>, OracleError>
 {
     EthOracleEnv::init(chain_spec, block, AirbenderOracleTransport)
 }
@@ -123,7 +123,7 @@ pub fn init(
 /// The Airbender public output: the 8 words of `keccak256(commitment.abi_encode())`.
 ///
 /// Words are little-endian; concatenating them yields the 32-byte digest.
-#[cfg(feature = "codec-postcard")]
+#[cfg(feature = "codec-cbor")]
 pub fn journal_words(commitment: &Commitment) -> [u32; 8] {
     let digest = alloy_primitives::keccak256(commitment.abi_encode());
     let mut words = [0u32; 8];
@@ -140,7 +140,7 @@ pub fn journal_words(commitment: &Commitment) -> [u32; 8] {
 }
 
 /// The full 96-byte `Steel.sol` ABI journal (for cross-backend comparison).
-#[cfg(feature = "codec-postcard")]
+#[cfg(feature = "codec-cbor")]
 pub fn journal_bytes(commitment: &Commitment) -> Vec<u8> {
     commitment.abi_encode()
 }

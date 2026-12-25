@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-steel-core = { workspace = true, features = ["host", "codec-postcard"] }
+steel-core = { workspace = true, features = ["host", "codec-cbor"] }
 steel-ziren-core = { path = "../core" }
 zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-sdk" }
 zkm-core-executor = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-core-executor" }
