@@ -41,9 +41,11 @@ use std::{
 };
 
 pub use builder::{Beacon, EvmEnvBuilder, History};
+pub use oracle::EthOracle;
 
 mod builder;
 pub mod db;
+mod oracle;
 
 /// A Block Identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

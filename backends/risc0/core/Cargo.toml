@@ -1,0 +1,18 @@
+[package]
+name = "steel-risc0-core"
+description = "risc0 guest glue for steel-core: oracle transport and journal commitment."
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+
+[features]
+default = ["codec-postcard"]
+codec-postcard = ["steel-core/codec-postcard"]
+
+[dependencies]
+steel-core = { workspace = true }
+risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std"] }
+risc0-zkvm-platform = { version = "2", default-features = false }
+
+[target.'cfg(not(target_os = "zkvm"))'.dependencies]
+# stubbed on the host; only the guest target links the syscall machinery

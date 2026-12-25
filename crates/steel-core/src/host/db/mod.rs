@@ -20,4 +20,4 @@ pub(crate) mod provider;
 
 pub use proof::ProofDb;
 pub(crate) use provider::ProviderConfig;
-pub use provider::ProviderDb;
+pub use provider::{Error, ProviderDb};

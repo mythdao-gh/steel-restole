@@ -38,12 +38,12 @@ use std::{
 
 /// A simple revm [RevmDatabase] wrapper that records all DB queries.
 pub struct ProofDb<D> {
-    accounts: AddressHashMap<B256HashSet>,
+    pub(crate) accounts: AddressHashMap<B256HashSet>,
     contracts: B256HashMap<Bytes>,
     block_hash_numbers: HashSet<BlockNumber>,
-    log_filters: Vec<Filter>,
+    pub(crate) log_filters: Vec<Filter>,
     proofs: AddressHashMap<AccountProof>,
-    inner: D,
+    pub(crate) inner: D,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,6 +256,19 @@ impl<N: Network, P: Provider<N>> ProofDb<ProviderDb<N, P>> {
             .filter_map(|address| proofs.get(address))
             .flat_map(|proof| proof.account_proof.iter());
         let state_trie = MerkleTrie::from_rlp_nodes(state_nodes).context("accountProof invalid")?;
+        for (a, keys) in &self.accounts {
+            let v = proofs.get(a).map(|p| &p.account);
+            eprintln!(
+                "ORACLE PROOF DBG {a}: keys={:?} proof={:?}",
+                keys.len(),
+                v.map(|acc| (acc.nonce, acc.balance))
+            );
+        }
+        eprintln!(
+            "ORACLE PROOF DBG state_trie size={} root={}",
+            state_trie.size(),
+            state_trie.hash_slow()
+        );
 
         let mut storage_tries: B256HashMap<MerkleTrie> = B256HashMap::default();
         for (address, storage_keys) in &self.accounts {

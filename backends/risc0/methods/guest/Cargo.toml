@@ -1,0 +1,22 @@
+[package]
+name = "risc0-guest-steel"
+description = "risc0 guest binary running the steel demo app through the state oracle."
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+steel-core = { path = "../../../../crates/steel-core" }
+steel-risc0-core = { path = "../../core" }
+steel-guest-test = { path = "../../../../crates/steel-guest-test" }
+risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std"] }
+# tiny-keccak backend routes all alloy keccak through the patched crate (risc0 precompile)
+alloy-primitives = { version = "1.5", features = ["tiny-keccak"] }
+
+[patch.crates-io]
+# risc0 keccak/sha256 precompile acceleration in the guest
+tiny-keccak = { git = "https://github.com/risc0/tiny-keccak", tag = "tiny-keccak/v2.0.2-risczero.0" }
+sha2 = { git = "https://github.com/risc0/RustCrypto-hashes", tag = "sha2-v0.10.9-risczero.0" }

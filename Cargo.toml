@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "backends/risc0/core", "backends/risc0/host", "backends/risc0/methods"]
 
 [workspace.package]
 edition = "2024"
@@ -12,10 +12,10 @@ rust_2018_idioms = "deny"
 unused_must_use = "deny"
 unsafe_code = "deny"
 # Warn Lints (Will only print warnings)
-missing_debug_implementations = "warn"
-missing_docs = "warn"
-unreachable_pub = "warn"
-unnameable_types = "warn"
+missing_debug_implementations = { level = "warn", priority = -1 }
+missing_docs = { level = "warn", priority = -1 }
+unreachable_pub = { level = "warn", priority = -1 }
+unnameable_types = { level = "warn", priority = -1 }
 
 # Dependency versions track the vendored upstream workspace (see VENDORED.md).
 [workspace.dependencies]
@@ -53,3 +53,6 @@ test-log = "0.2.15"
 thiserror = { version = "2.0" }
 tokio = { version = "1.35" }
 url = { version = "2.5" }
+
+# zkVM hash acceleration (patched RustCrypto crates for the risc0 guest)
+tiny-keccak = { version = "2.0", features = ["keccak"] }

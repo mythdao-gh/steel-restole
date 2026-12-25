@@ -163,7 +163,7 @@ impl<N: Network, P: Provider<N>> RevmDatabase for ProviderDb<N, P> {
                 get_code.into_future()
             )
         };
-        let (nonce, balance, code) = self.handle.block_on(f);
+        let (nonce, balance, code) = tokio::task::block_in_place(|| self.handle.block_on(f));
 
         let nonce = nonce.map_err(|err| Error::Rpc("eth_getTransactionCount", err))?;
         let balance = balance.map_err(|err| Error::Rpc("eth_getBalance", err))?;
@@ -204,28 +204,28 @@ impl<N: Network, P: Provider<N>> RevmDatabase for ProviderDb<N, P> {
     }
 
     fn storage(&mut self, address: Address, index: U256) -> Result<U256, Self::Error> {
-        let storage = self
-            .handle
-            .block_on(
+        let storage = tokio::task::block_in_place(|| {
+            self.handle.block_on(
                 self.provider
                     .get_storage_at(address, index)
                     .hash(self.block)
                     .into_future(),
             )
-            .map_err(|err| Error::Rpc("eth_getStorageAt", err))?;
+        })
+        .map_err(|err| Error::Rpc("eth_getStorageAt", err))?;
 
         Ok(storage)
     }
 
     fn block_hash(&mut self, number: u64) -> Result<B256, Self::Error> {
-        let block_response = self
-            .handle
-            .block_on(
+        let block_response = tokio::task::block_in_place(|| {
+            self.handle.block_on(
                 self.provider
                     .get_block_by_number(number.into())
                     .into_future(),
             )
-            .map_err(|err| Error::Rpc("eth_getBlockByNumber", err))?;
+        })
+        .map_err(|err| Error::Rpc("eth_getBlockByNumber", err))?;
         let block = block_response.ok_or(Error::BlockNotFound)?;
 
         Ok(block.header().hash())
@@ -235,10 +235,9 @@ impl<N: Network, P: Provider<N>> RevmDatabase for ProviderDb<N, P> {
 impl<N: Network, P: Provider<N>> crate::EvmDatabase for ProviderDb<N, P> {
     fn logs(&mut self, filter: Filter) -> Result<Vec<Log>, <Self as RevmDatabase>::Error> {
         assert_eq!(filter.get_block_hash(), Some(self.block()));
-        let rpc_logs = self
-            .handle
-            .block_on(self.provider.get_logs(&filter))
-            .map_err(|err| Error::Rpc("eth_getLogs", err))?;
+        let rpc_logs =
+            tokio::task::block_in_place(|| self.handle.block_on(self.provider.get_logs(&filter)))
+                .map_err(|err| Error::Rpc("eth_getLogs", err))?;
 
         Ok(rpc_logs.into_iter().map(|log| log.inner).collect())
     }

@@ -23,6 +23,7 @@ use alloy::{
 };
 use alloy_primitives::{Address, B256, Bytes, U256, address};
 use anyhow::Context;
+use serde_json::{Value, from_value, to_value};
 use steel_core::{
     Commitment, Contract, EvmFactory, StateAccount,
     ethereum::{
@@ -31,7 +32,6 @@ use steel_core::{
     },
     host::BlockNumberOrTag,
 };
-use serde_json::{Value, from_value, to_value};
 use test_log::test;
 
 #[allow(dead_code)]

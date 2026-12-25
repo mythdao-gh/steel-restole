@@ -19,6 +19,7 @@ use alloy_primitives::{
     Address, B256, Bytes, Log, Sealed, U256, keccak256,
     map::{AddressHashMap, B256HashMap, HashMap},
 };
+use alloy_rpc_types::Filter;
 use revm::{
     Database as RevmDatabase,
     state::{AccountInfo, Bytecode},
@@ -130,6 +131,65 @@ impl<'a, H> WrapStateDb<'a, H> {
             header,
             account_storage: Default::default(),
         }
+    }
+}
+
+/// A generic [`RevmDatabase`] + [`EvmDatabase`] forwarding wrapper bundling a DB with its sealed
+/// header for EVM creation, mirroring [WrapStateDb]'s role for arbitrary inner databases.
+///
+/// Used by the state oracle's recording pass: state accesses are served (unvalidated) by the
+/// inner oracle DB, and the same calls are re-executed against the validated [StateDb]
+/// environment afterwards. Logs served by the oracle are receipt-proof-checked there.
+///
+/// [`EvmDatabase`]: crate::EvmDatabase
+pub struct WrapOracleDb<'a, D, H> {
+    inner: &'a mut D,
+    header: &'a Sealed<H>,
+}
+
+impl<'a, D, H> WrapOracleDb<'a, D, H> {
+    /// Creates a new [Database] from the given inner DB and sealed header.
+    pub fn new(inner: &'a mut D, header: &'a Sealed<H>) -> Self {
+        Self { inner, header }
+    }
+}
+
+impl<D, H> Debug for WrapOracleDb<'_, D, H> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WrapOracleDb")
+            .field("block_hash", &self.header.seal())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: RevmDatabase, H> RevmDatabase for WrapOracleDb<'_, D, H> {
+    type Error = D::Error;
+
+    #[inline]
+    fn basic(&mut self, address: Address) -> Result<Option<AccountInfo>, Self::Error> {
+        self.inner.basic(address)
+    }
+
+    #[inline]
+    fn code_by_hash(&mut self, code_hash: B256) -> Result<Bytecode, Self::Error> {
+        self.inner.code_by_hash(code_hash)
+    }
+
+    #[inline]
+    fn storage(&mut self, address: Address, index: U256) -> Result<U256, Self::Error> {
+        self.inner.storage(address, index)
+    }
+
+    #[inline]
+    fn block_hash(&mut self, number: u64) -> Result<B256, Self::Error> {
+        self.inner.block_hash(number)
+    }
+}
+
+impl<D: crate::EvmDatabase, H> crate::EvmDatabase for WrapOracleDb<'_, D, H> {
+    #[inline]
+    fn logs(&mut self, filter: Filter) -> Result<Vec<Log>, Self::Error> {
+        self.inner.logs(filter)
     }
 }
 

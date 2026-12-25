@@ -1,0 +1,27 @@
+[package]
+name = "risc0-guest-methods"
+description = "risc0 host methods crate embedding the steel demo guest ELF (E2E test)."
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata.risc0]
+methods = ["guest"]
+
+[build-dependencies]
+risc0-build = { version = "3.0.6", default-features = false }
+
+[dependencies]
+steel-guest-test = { path = "../../../crates/steel-guest-test" }
+
+[dev-dependencies]
+steel-core = { workspace = true, features = ["host"] }
+steel-risc0-core = { path = "../core" }
+steel-risc0-host = { path = "../host" }
+risc0-zkvm = { version = "3.0.6", features = ["client"] }
+alloy = { workspace = true, features = ["node-bindings"] }
+alloy-sol-types = { workspace = true }
+alloy-primitives = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }

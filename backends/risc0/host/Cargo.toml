@@ -1,0 +1,16 @@
+[package]
+name = "steel-risc0-host"
+description = "risc0 host harness for steel-core: RPC-backed state oracle SliceIo handler."
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+steel-core = { workspace = true, features = ["host", "codec-postcard"] }
+steel-risc0-core = { path = "../core" }
+risc0-zkvm = { version = "3.0.6", features = ["client"] }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+anyhow = { workspace = true }
+hex = "0.4.3"
+alloy-primitives.workspace = true

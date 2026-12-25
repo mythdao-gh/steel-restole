@@ -39,16 +39,20 @@ thiserror = { workspace = true, features = ["default"] }
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 tree_hash = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
+ciborium = { version = "0.2", optional = true }
+postcard = { version = "1", features = ["alloc"], optional = true }
 
 [dev-dependencies]
 alloy = { workspace = true, features = ["node-bindings"] }
 bincode = { workspace = true }
-steel-core = { path = ".", features = ["host"] }
+steel-core = { path = ".", features = ["host", "codec-cbor", "codec-postcard"] }
 serde_json = { workspace = true }
 test-log = { workspace = true }
 
 [features]
-default = []
+default = ["codec-cbor"]
+codec-cbor = ["dep:ciborium"]
+codec-postcard = ["dep:postcard"]
 host = [
     "dep:alloy",
     "dep:context_deserialize",
