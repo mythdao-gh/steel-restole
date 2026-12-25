@@ -18,8 +18,8 @@
 //! Run in release mode — the Ziren CPU executor is ~10x slower in debug:
 //! `RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo test --release -p zkm-guest-methods --test conformance`.
 
-use steel_core::oracle::{CborCodec, OracleCodec, PostcardCodec};
 use steel_core::ethereum::EthEvmInput;
+use steel_core::oracle::{CborCodec, OracleCodec, PostcardCodec};
 use zkm_sdk::{ProverClient, ZKMStdin, include_elf};
 
 /// The Ziren guest ELF for the conformance binary (`zkm-guest-steel` bin `conformance`).

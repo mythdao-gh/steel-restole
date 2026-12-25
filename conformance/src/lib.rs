@@ -26,11 +26,7 @@ use steel_core::{
 };
 
 /// Names of the checked-in conformance fixtures (see `conformance/fixtures/`).
-pub const FIXTURE_NAMES: &[&str] = &[
-    "beacon_input",
-    "history_input",
-    "eip2935_history_input",
-];
+pub const FIXTURE_NAMES: &[&str] = &["beacon_input", "history_input", "eip2935_history_input"];
 
 /// A pinned fixture: a postcard-encoded `EthEvmInput` (the exact bytes a guest receives).
 #[derive(Debug, Clone)]

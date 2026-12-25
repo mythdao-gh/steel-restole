@@ -17,7 +17,7 @@
 
 use risc0_guest_methods::CONFORMANCE_ELF;
 use risc0_zkvm::{ExecutorEnv, default_executor};
-use steel_conformance::{expected_journal, postcard_input, FIXTURE_NAMES};
+use steel_conformance::{FIXTURE_NAMES, expected_journal, postcard_input};
 
 /// Codec selector values (mirror `guest/src/bin/conformance.rs`).
 const CODEC_POSTCARD: u32 = 0;
@@ -29,7 +29,11 @@ fn run_fixture(codec: u32, bytes: &[u8]) -> Vec<u8> {
     builder.write(&(bytes.len() as u32)).unwrap();
     builder.write_slice(bytes);
     let env = builder.build().unwrap();
-    default_executor().execute(env, CONFORMANCE_ELF).unwrap().journal.bytes
+    default_executor()
+        .execute(env, CONFORMANCE_ELF)
+        .unwrap()
+        .journal
+        .bytes
 }
 
 #[test]
@@ -40,7 +44,11 @@ fn risc0_matches_conformance_journals() {
 
         // journal = 96-byte ABI journal || 32-byte call result
         assert_eq!(journal.len(), 96 + 32, "{name}: unexpected journal length");
-        assert_eq!(&journal[..96], expected_journal(name).as_slice(), "{name}: journal mismatch");
+        assert_eq!(
+            &journal[..96],
+            expected_journal(name).as_slice(),
+            "{name}: journal mismatch"
+        );
 
         // codec swap-ability: CBOR (production default) yields the same journal
         let input = steel_conformance::decode_postcard(&postcard).unwrap();

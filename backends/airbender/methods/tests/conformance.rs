@@ -22,7 +22,9 @@
 
 use airbender_host::{Inputs, Program, Runner};
 use alloy_primitives::keccak256;
-use steel_conformance::{decode_postcard, encode_cbor, expected_journal, postcard_input, FIXTURE_NAMES};
+use steel_conformance::{
+    FIXTURE_NAMES, decode_postcard, encode_cbor, expected_journal, postcard_input,
+};
 
 /// Codec selector values (mirror `guest/src/bin/conformance.rs`).
 const CODEC_POSTCARD: u32 = 0;

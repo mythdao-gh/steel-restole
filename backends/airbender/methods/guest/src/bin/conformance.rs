@@ -27,7 +27,7 @@
 // `airbender::main` expands the real entry point; suppress the standard one.
 #![no_main]
 
-use steel_core::ethereum::{ETH_SEPOLIA_CHAIN_SPEC, EthEvmInput};
+use steel_core::ethereum::{EthEvmInput, ETH_SEPOLIA_CHAIN_SPEC};
 use steel_core::oracle::{CborCodec, OracleCodec, PostcardCodec};
 
 /// Codec selector values.

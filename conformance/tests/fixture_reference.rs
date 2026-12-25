@@ -19,8 +19,8 @@
 //! `fixtures/<name>.journal`.
 
 use steel_conformance::{
-    decode_cbor, decode_postcard, encode_cbor, encode_postcard, expected_journal, run_reference,
-    FIXTURE_NAMES,
+    FIXTURE_NAMES, decode_cbor, decode_postcard, encode_cbor, encode_postcard, expected_journal,
+    run_reference,
 };
 use steel_core::ethereum::{ETH_SEPOLIA_CHAIN_SPEC, EthEvmInput};
 
