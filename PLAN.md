@@ -96,6 +96,13 @@ specifies the three seams above as the complete backend contract.
 
 ## Phases
 
+> **Status: all phases implemented.** 0 (vendor) · 1 (risc0) · 2 (no_std) · 3 (Ziren) ·
+> 4 (Airbender) · 5 (conformance) · 6 (docs) are committed; see `README.md` for the current
+> backend status matrix and `PORTING.md` for the backend contract. Deltas from this plan as
+> written: the separate `crates/steel-guest` crate was folded into `steel-core`'s
+> `src/oracle.rs`; backends are `backends/<vm>/{core,host,methods}`; the wire codec default
+> is CBOR with postcard for fixtures (see the note in Phase 1/4).
+
 ### Phase 0 — Vendor & rename
 - Copy `crates/steel` (+ `contracts/`, license) from `~/Code/3rdparty/steel` at a
   pinned commit into `crates/steel-core`; record upstream SHA in `VENDORED.md`.
