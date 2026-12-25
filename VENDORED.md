@@ -39,3 +39,23 @@ the pinned commit (alloy 2.0 / revm 38 / alloy-trie 0.8 / lighthouse-types
     `include_elf!`.
   - Ziren's guest stdlib links `std` (its crates use `std::io`), so the Ziren backend uses
     `steel-core` in `std` mode, not `no_std`.
+- **Airbender** (`backends/airbender`, a **separate workspace** — nightly + `build-std`):
+  pinned to `airbender-platform` `v0.4.0` (which pins `zksync-airbender` `v0.7.0`).
+  - Guest target `riscv32im-risc0-zkvm-elf` with `build-std`; builds with
+    `RUSTUP_TOOLCHAIN=nightly-2026-08-18`.
+  - The oracle transport uses Airbender's **memory-based query protocol**
+    (`riscv_transpiler::oracle`): the guest writes a query ID + the guest address of the framed
+    request to the non-determinism CSR (`0x7c0`), and the host's `OracleQueryProcessor`
+    (`steel-airbender-host::EthOracleProcessor`) reads it through `QuerierMemory` and appends
+    the framed reply. `TranspilerRunner::run_with_source(GuestSource::new(inputs, dispatcher))`
+    wires it into the executor.
+  - Test: `RUSTUP_TOOLCHAIN=nightly-2026-08-18 cargo test -p steel-airbender-methods`.
+  - Host builds on macOS only with `airbender-host`'s `default-features = false` (the default
+    `gpu-prover` feature needs CUDA).
+  - Circuit-definition crates (`keccak_special5`, `circuit_common`, `prover`, `setups`) are
+    built with `debug = 0`: LLVM's DWARF emitter SIGBUSes on their huge const arrays at
+    `debuginfo=2`.
+  - **Journal mapping**: Airbender's provable public output is registers `x10..x17`
+    (8 words = 32 bytes) while `Steel.sol`'s journal is 96 bytes, so the Airbender journal is
+    the binding `keccak256(commitment.abi_encode())` (8 little-endian words), see
+    `steel_airbender_core::journal_words`; `journal_bytes` still exposes the full ABI journal.

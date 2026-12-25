@@ -1,0 +1,15 @@
+[package]
+name = "steel-airbender-host"
+description = "Airbender host harness for steel-core's state oracle: an OracleQueryProcessor answering guest state queries from RPC."
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+steel-core = { workspace = true, features = ["host", "codec-postcard"] }
+airbender-host = { workspace = true }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials"] }
+alloy-primitives = { workspace = true }
+riscv_transpiler = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+anyhow = { workspace = true }

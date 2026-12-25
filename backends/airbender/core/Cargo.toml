@@ -1,0 +1,15 @@
+[package]
+name = "steel-airbender-core"
+description = "Airbender guest glue for steel-core: CSR query-protocol oracle transport and journal commitment."
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["codec-postcard"]
+codec-postcard = ["steel-core/codec-postcard"]
+
+[dependencies]
+steel-core = { workspace = true, features = ["codec-postcard"] }
+airbender-rt = { workspace = true }
+alloy-primitives = { workspace = true }

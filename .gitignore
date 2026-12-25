@@ -1,1 +1,3 @@
 target/
+# Airbender guest artifacts packaged by backends/airbender/methods/build.rs
+backends/airbender/methods/dist/

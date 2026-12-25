@@ -1,0 +1,41 @@
+# The Airbender backend builds on nightly (the guest uses `build-std` against the
+# `riscv32im-risc0-zkvm-elf` target, and Airbender's own crates need nightly features).
+# It is a separate workspace so the root workspace (steel-core + risc0 backend) stays
+# buildable on stable.
+[workspace]
+resolver = "2"
+members = ["core", "host", "methods"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+airbender-host = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-host", default-features = false }
+airbender-sdk = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-sdk", default-features = false }
+airbender-core = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-core", default-features = false }
+airbender-guest = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-guest", default-features = false }
+airbender-rt = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-rt", default-features = false, features = ["ram-1gb", "allocator-talc"] }
+steel-core = { path = "../../crates/steel-core", default-features = false }
+alloy = { version = "2.0", default-features = false }
+riscv_transpiler = { git = "https://github.com/matter-labs/zksync-airbender", tag = "v0.7.0", package = "riscv_transpiler" }
+alloy-primitives = { version = "1.5", default-features = false }
+alloy-sol-types = { version = "1.5", default-features = false }
+anyhow = { version = "1.0", default-features = false }
+tokio = { version = "1.35" }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+sha2 = { version = "0.10", default-features = false }
+
+# The Airbender circuit definition crates are huge const arrays; LLVM's DWARF emitter
+# crashes (SIGBUS) on them at debuginfo=2. Keep their debuginfo off for host builds.
+[profile.dev.package.keccak_special5]
+debug = 0
+
+[profile.dev.package.circuit_common]
+debug = 0
+
+[profile.dev.package.prover]
+debug = 0
+
+[profile.dev.package.setups]
+debug = 0

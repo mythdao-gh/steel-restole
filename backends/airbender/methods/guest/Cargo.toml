@@ -1,0 +1,16 @@
+[package]
+name = "airbender-guest-steel"
+description = "Airbender (RISC-V) guest binary running the steel demo app through the state oracle."
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+airbender = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-sdk", features = ["std"] }
+steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard"] }
+steel-airbender-core = { path = "../../core" }
+steel-guest-test = { path = "../../../../crates/steel-guest-test" }
+alloy-primitives = { version = "1.5" }

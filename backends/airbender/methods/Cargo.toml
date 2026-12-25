@@ -1,0 +1,23 @@
+[package]
+name = "steel-airbender-methods"
+description = "Airbender host methods crate: builds the steel demo guest artifacts and runs the E2E test."
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+airbender-core = { workspace = true, features = ["host"] }
+sha2 = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+steel-airbender-host = { path = "../host" }
+steel-airbender-core = { path = "../core" }
+riscv_transpiler = { workspace = true }
+steel-core = { workspace = true, features = ["host"] }
+steel-guest-test = { path = "../../../crates/steel-guest-test" }
+airbender-host = { workspace = true }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials", "node-bindings"] }
+alloy-primitives = { workspace = true }
+alloy-sol-types = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+anyhow = { workspace = true }
