@@ -28,7 +28,7 @@ use steel_core::{Commitment, ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC};
 
 /// The packaged guest artifacts produced by `build.rs`.
 fn dist_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/app")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/app/airbender-guest-steel")
 }
 
 #[tokio::test(flavor = "multi_thread")]

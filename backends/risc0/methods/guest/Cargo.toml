@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-steel-core = { path = "../../../../crates/steel-core" }
+steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard", "codec-cbor"] }
 steel-risc0-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
 risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std"] }

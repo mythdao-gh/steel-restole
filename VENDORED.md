@@ -59,3 +59,30 @@ the pinned commit (alloy 2.0 / revm 38 / alloy-trie 0.8 / lighthouse-types
     (8 words = 32 bytes) while `Steel.sol`'s journal is 96 bytes, so the Airbender journal is
     the binding `keccak256(commitment.abi_encode())` (8 little-endian words), see
     `steel_airbender_core::journal_words`; `journal_bytes` still exposes the full ABI journal.
+
+## Conformance harness (`conformance/`)
+
+`steel-conformance` pins one fixture set and one expected journal per fixture so every backend
+can be checked against the same bytes:
+
+- Fixtures: `conformance/fixtures/<name>.postcard` — postcard-encoded `EthEvmInput`s, encoded from
+  the checked-in Sepolia testdata (`crates/steel-core/testdata/*.json`): a **Beacon** (V1), a
+  **History** (V1) and an **EIP-2935 history** (V0) commitment.
+- Expected journals: `conformance/fixtures/<name>.journal` — the 96-byte `Steel.sol` ABI journal
+  each fixture must produce (hex, one line). Regenerate with
+  `UPDATE_FIXTURES=1 cargo test -p steel-conformance`.
+- Reference test (`conformance/tests/fixture_reference.rs`) asserts the host-side
+  `into_env` + conformance app (`IERC20::balanceOf(0)` on Sepolia USDT) produces that journal, and
+  that **both** codecs round-trip to the same journal and call result (postcard + CBOR).
+- Each backend has a `conformance` guest binary consuming the fixture (codec selector + input
+  bytes) and a `tests/conformance.rs` asserting the expected journal, on both codecs:
+  - risc0: `cargo test -p risc0-guest-methods --test conformance`
+  - Ziren: `RUSTUP_TOOLCHAIN=nightly-2026-09-17 cargo test --release -p zkm-guest-methods --test conformance`
+  - Airbender: `RUSTUP_TOOLCHAIN=nightly-2026-08-18 cargo test -p steel-airbender-methods --test conformance`
+- Solidity side: `contracts/test/Steel.t.sol` gained `test_ConformanceJournal_*` cases that decode
+  the recorded journals and drive `Steel.sol` with them.
+- Foundry submodules: `lib/forge-std` (`0844d7e`, v1.15.0) and `lib/openzeppelin-contracts`
+  (`5fd1781`, v5.6.1) are the upstream-pinned submodule commits.
+  `test_ValidateCommitment_V0_Block_TooOld` rolls 9000 blocks (not 300) because under Prague
+  (EIP-2935) the history-storage ring buffer holds 8191 block hashes, so "too old" lies outside
+  that window rather than outside `BLOCKHASH`'s 256.

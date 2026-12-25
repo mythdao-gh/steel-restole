@@ -22,8 +22,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The guest binary name (matches `guest/Cargo.toml`).
-const BIN_NAME: &str = "airbender-guest-steel";
+/// The guest binaries to package (each becomes `dist/<name>/`).
+/// The first is the demo oracle guest; the second is the conformance guest.
+const GUEST_BINS: &[&str] = &["airbender-guest-steel", "conformance"];
 /// Target triple the guest is built for.
 const TARGET: &str = "riscv32im-risc0-zkvm-elf";
 /// The toolchain the guest requires (matches `guest/rust-toolchain.toml`).
@@ -32,12 +33,14 @@ const TOOLCHAIN: &str = "nightly-2026-08-18";
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let guest_dir = manifest_dir.join("guest");
+    // packaged artifacts land in `dist/app/<guest-bin>/`
     let dist_dir = manifest_dir.join("dist").join("app");
     // the guest's own target dir (inside its directory, so the root `target/` ignore covers it)
     let guest_target_dir = guest_dir.join("target");
 
     for path in [
         guest_dir.join("src").join("main.rs"),
+        guest_dir.join("src").join("bin").join("conformance.rs"),
         guest_dir.join("Cargo.toml"),
         guest_dir.join("Cargo.lock"),
         // the guest's path deps live outside its directory
@@ -67,38 +70,49 @@ fn main() {
         .expect("failed to spawn cargo for the guest build");
     assert!(status.success(), "guest build failed: {status}");
 
-    let elf = guest_target_dir.join(TARGET).join("release").join(BIN_NAME);
+    let objcopy_bin = objcopy_path();
+    for bin in GUEST_BINS {
+        package(&guest_target_dir, &dist_dir, bin, &objcopy_bin);
+    }
+}
+
+/// Splits one guest binary into the images Airbender's host loads and writes its manifest.
+///
+/// Artifacts land in `dist/<dist_name>/`: `app.bin` (raw ROM image), `app.elf` (ELF without
+/// `.text`), `app.text` (the `.text` section the transpiler decodes) and `manifest.toml`.
+fn package(guest_target_dir: &Path, dist_root: &Path, bin: &str, objcopy_bin: &Path) {
+    let dist_dir = dist_root.join(bin);
+    let elf = guest_target_dir.join(TARGET).join("release").join(bin);
     assert!(
         elf.exists(),
         "guest ELF missing at {} (did the guest build succeed?)",
         elf.display()
     );
-
     std::fs::create_dir_all(&dist_dir).expect("create guest dist dir");
     let app_bin = dist_dir.join("app.bin");
     let app_elf = dist_dir.join("app.elf");
     let app_text = dist_dir.join("app.text");
 
-    // 2. split the ELF into the images Airbender's host loads:
-    //    - app.bin: raw image (ROM)
-    //    - app.elf: ELF without .text (symbols/debug)
-    //    - app.text: only the .text section (the transpiler decodes instructions from it)
-    let objcopy_bin = objcopy_path();
-    objcopy(&objcopy_bin, &elf, &["-O", "binary"], &app_bin);
-    objcopy(&objcopy_bin, &elf, &["-R", ".text"], &app_elf);
+    objcopy(objcopy_bin, &elf, &["-O", "binary"], &app_bin);
+    objcopy(objcopy_bin, &elf, &["-R", ".text"], &app_elf);
     objcopy(
-        &objcopy_bin,
+        objcopy_bin,
         &elf,
         &["-O", "binary", "--only-section=.text"],
         &app_text,
     );
 
-    // 3. write the manifest `Program::load` verifies the artifacts against
-    write_manifest(&dist_dir, &app_bin, &app_elf, &app_text);
+    write_manifest(bin, &dist_dir, &app_bin, &app_elf, &app_text);
 }
 
 /// Writes `dist/app/manifest.toml` with the SHA-256 of each artifact.
-fn write_manifest(dist_dir: &Path, app_bin: &Path, app_elf: &Path, app_text: &Path) {
+fn write_manifest(
+    package_name: &str,
+    dist_dir: &Path,
+    app_bin: &Path,
+    app_elf: &Path,
+    app_text: &Path,
+) {
     use airbender_core::manifest::{
         ArtifactEntry, BuildMetadata, CODEC_VERSION_V0, MANIFEST_VERSION_V1, Manifest, Profile,
     };
@@ -118,7 +132,7 @@ fn write_manifest(dist_dir: &Path, app_bin: &Path, app_elf: &Path, app_text: &Pa
     }
 
     let manifest = Manifest {
-        package: BIN_NAME.to_string(),
+        package: package_name.to_string(),
         bin_name: None,
         manifest: MANIFEST_VERSION_V1.to_string(),
         codec: CODEC_VERSION_V0.to_string(),

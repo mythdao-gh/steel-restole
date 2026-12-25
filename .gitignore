@@ -1,3 +1,6 @@
 target/
 # Airbender guest artifacts packaged by backends/airbender/methods/build.rs
 backends/airbender/methods/dist/
+# Foundry build outputs (contract tests)
+contracts/cache/
+contracts/out/

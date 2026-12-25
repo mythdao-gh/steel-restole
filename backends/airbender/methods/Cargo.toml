@@ -15,6 +15,7 @@ steel-airbender-core = { path = "../core" }
 riscv_transpiler = { workspace = true }
 steel-core = { workspace = true, features = ["host"] }
 steel-guest-test = { path = "../../../crates/steel-guest-test" }
+steel-conformance = { path = "../../../conformance" }
 airbender-host = { workspace = true }
 alloy = { workspace = true, features = ["std", "reqwest", "essentials", "node-bindings"] }
 alloy-primitives = { workspace = true }

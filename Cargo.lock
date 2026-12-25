@@ -5511,6 +5511,7 @@ dependencies = [
  "anyhow",
  "risc0-build",
  "risc0-zkvm",
+ "steel-conformance",
  "steel-core",
  "steel-guest-test",
  "steel-risc0-core",
@@ -6305,6 +6306,21 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "steel-conformance"
+version = "0.0.1"
+dependencies = [
+ "alloy-primitives",
+ "alloy-sol-types",
+ "anyhow",
+ "ciborium",
+ "postcard",
+ "serde",
+ "serde_json",
+ "steel-core",
+ "steel-guest-test",
+]
 
 [[package]]
 name = "steel-core"

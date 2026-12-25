@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 airbender = { git = "https://github.com/matter-labs/airbender-platform", tag = "v0.4.0", package = "airbender-sdk", features = ["std"] }
-steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard"] }
+steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard", "codec-cbor"] }
 steel-airbender-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
 alloy-primitives = { version = "1.5" }

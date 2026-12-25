@@ -40,8 +40,7 @@ fn main() -> [u32; 8] {
     // record: run the app against the oracle environment
     let mut oracle_env = steel_airbender_core::init(chain_spec, OracleBlockId::Number(block))
         .expect("oracle init failed");
-    let recorded =
-        steel_guest_test::app(&mut oracle_env, contract).expect("recording pass failed");
+    let recorded = steel_guest_test::app(&mut oracle_env, contract).expect("recording pass failed");
     // validate: fetch proofs for the served access set and re-run against validated state
     let mut env = oracle_env.finalize().expect("finalize failed");
     let validated = steel_guest_test::app(&mut env, contract).expect("validation pass failed");

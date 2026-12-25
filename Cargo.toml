@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "backends/risc0/core", "backends/risc0/host", "backends/risc0/methods"]
+members = ["crates/*", "conformance", "backends/risc0/core", "backends/risc0/host", "backends/risc0/methods"]
 
 [workspace.package]
 edition = "2024"

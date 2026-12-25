@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-steel-core = { path = "../../../../crates/steel-core", features = ["std"] }
+steel-core = { path = "../../../../crates/steel-core", features = ["std", "codec-postcard", "codec-cbor"] }
 steel-ziren-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
 zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-zkvm", features = ["embedded"] }

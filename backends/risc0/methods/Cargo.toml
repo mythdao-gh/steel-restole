@@ -17,6 +17,7 @@ steel-guest-test = { path = "../../../crates/steel-guest-test" }
 
 [dev-dependencies]
 steel-core = { workspace = true, features = ["host"] }
+steel-conformance = { path = "../../../conformance" }
 steel-risc0-core = { path = "../core" }
 steel-risc0-host = { path = "../host" }
 risc0-zkvm = { version = "3.0.6", features = ["client"] }

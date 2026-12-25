@@ -95,7 +95,9 @@ contract SteelTest is Test {
     }
 
     function test_ValidateCommitment_V0_Block_TooOld() public {
-        vm.roll(block.number + 300);
+        // Under Prague (EIP-2935) the history storage ring buffer holds the last 8191 block
+        // hashes, so "too old" means outside that window rather than outside BLOCKHASH's 256.
+        vm.roll(block.number + 9000);
         uint256 oldBlockNumber = 1;
         bytes32 someHash = keccak256(abi.encodePacked("some_hash"));
 
@@ -167,5 +169,47 @@ contract SteelTest is Test {
         );
         vm.expectRevert(abi.encodeWithSelector(Steel.InvalidCommitmentVersion.selector, 3));
         verifier.validateCommitment(c);
+    }
+
+    // --- conformance fixtures -------------------------------------------------
+    //
+    // The exact 96-byte journals the backends' conformance guests commit, copied from
+    // `conformance/fixtures/<name>.journal` (regenerate with
+    // `UPDATE_FIXTURES=1 cargo test -p steel-conformance`). These prove the bytes that leave the
+    // zkVM guests are the `Steel.sol` ABI journal.
+
+    function _decodeJournal(bytes memory journal) internal pure returns (Steel.Commitment memory) {
+        require(journal.length == 96, "journal must be 96 bytes");
+        (uint256 id, bytes32 digest, bytes32 configID) = abi.decode(journal, (uint256, bytes32, bytes32));
+        return Steel.Commitment({id: id, digest: digest, configID: configID});
+    }
+
+    function test_ConformanceJournal_BeaconIsV1BeaconCommitment() public {
+        Steel.Commitment memory c = _decodeJournal(hex"00010000000000000000000000000000000000000000000000000000678fd164b20f6b5af15e177fe685bffd15bc03d73610ff3a106aed2714eb8f626f48b8cd90c1e882b1f0fda4dc7f1c66c07ed3d2a74e443834905faa9f32f583b71f459d");
+        (uint240 claimID, uint16 version) = Encoding.decodeVersionedID(c.id);
+        assertEq(version, 1, "beacon fixture must be a version 1 (beacon) commitment");
+        assertEq(c.digest, bytes32(0xb20f6b5af15e177fe685bffd15bc03d73610ff3a106aed2714eb8f626f48b8cd), "beacon fixture digest");
+        assertEq(c.configID, bytes32(0x90c1e882b1f0fda4dc7f1c66c07ed3d2a74e443834905faa9f32f583b71f459d), "beacon fixture configID");
+        assertTrue(claimID != 0, "beacon fixture claim id must be nonzero");
+    }
+
+    function test_ConformanceJournal_HistoryIsV1BeaconCommitment() public {
+        Steel.Commitment memory c = _decodeJournal(hex"0001000000000000000000000000000000000000000000000000000068c1d80c514daab26d6a88f5e0c78f4671f2e5651298169a1711db38fd76973297ae777490c1e882b1f0fda4dc7f1c66c07ed3d2a74e443834905faa9f32f583b71f459d");
+        (, uint16 version) = Encoding.decodeVersionedID(c.id);
+        assertEq(version, 1, "history fixture must be a version 1 (beacon) commitment");
+        assertEq(c.digest, bytes32(0x514daab26d6a88f5e0c78f4671f2e5651298169a1711db38fd76973297ae7774), "history fixture digest");
+    }
+
+    function test_ConformanceJournal_Eip2935IsV0BlockCommitment() public {
+        Steel.Commitment memory c = _decodeJournal(hex"00000000000000000000000000000000000000000000000000000000008c05179cd1af06e431a4512e6c1e77165c9468d89c06b422c8ede085df3f317ce3b53190c1e882b1f0fda4dc7f1c66c07ed3d2a74e443834905faa9f32f583b71f459d");
+        (uint240 claimID, uint16 version) = Encoding.decodeVersionedID(c.id);
+        assertEq(version, 0, "eip2935 fixture must be a version 0 (block) commitment");
+        assertEq(c.digest, bytes32(0x9cd1af06e431a4512e6c1e77165c9468d89c06b422c8ede085df3f317ce3b531), "eip2935 fixture digest");
+        // block commitments validate against DeepHistoryBlockhash: the recorded (Sepolia) block
+        // is outside the test chain's history, so validation against the fixture's own configID
+        // must revert for an unknown block number
+        vm.expectPartialRevert(Steel.InvalidCommitmentBlockNumber.selector);
+        verifier.validateCommitmentWithConfig(c, c.configID);
+        claimID;
     }
 }

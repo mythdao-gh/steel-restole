@@ -13,7 +13,8 @@ zkm-build = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-build"
 steel-guest-test = { path = "../../../crates/steel-guest-test" }
 
 [dev-dependencies]
-steel-core = { workspace = true, features = ["host"] }
+steel-core = { workspace = true, features = ["host", "codec-cbor", "codec-postcard"] }
+steel-conformance = { path = "../../../conformance" }
 steel-ziren-core = { path = "../core" }
 steel-ziren-host = { path = "../host" }
 zkm-sdk = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-sdk" }

@@ -46,3 +46,30 @@ alloy_sol_types::sol! {
 pub fn app<E: SteelGuestEnv>(env: &mut E, contract: Address) -> Result<U256, EthCallError> {
     env.call(contract, &Value::valCall {})
 }
+
+// --- conformance app -------------------------------------------------------
+
+/// Sepolia USDT contract whose `balanceOf(0)` the checked-in conformance fixtures preflighted.
+pub const SEPOLIA_USDT: alloy_primitives::Address =
+    alloy_primitives::address!("aA8E23Fb1079EA71e0a56F48a2aA51851D8433D0");
+
+alloy_sol_types::sol! {
+    /// Minimal ERC-20 balance interface.
+    #[derive(Debug, PartialEq, Eq)]
+    interface IERC20 {
+        function balanceOf(address account) external view returns (uint256);
+    }
+}
+
+/// Conformance app: reads the storage-backed `balanceOf(0)` of the Sepolia USDT contract.
+///
+/// This is the call the checked-in offline fixtures were preflighted for, so the same
+/// postcard-encoded `EthEvmInput` can drive every backend's conformance guest.
+pub fn conformance_app<E: SteelGuestEnv>(env: &mut E) -> Result<U256, EthCallError> {
+    env.call(
+        SEPOLIA_USDT,
+        &IERC20::balanceOfCall {
+            account: Address::ZERO,
+        },
+    )
+}
