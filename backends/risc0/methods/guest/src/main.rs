@@ -29,7 +29,11 @@ use steel_core::oracle::OracleBlockId;
 fn main() {
     // sanity: guest keccak must match the standard
     let h = alloy_primitives::keccak256(b"");
-    assert_eq!(h, alloy_primitives::b256!("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"), "guest keccak broken");
+    assert_eq!(
+        h,
+        alloy_primitives::b256!("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"),
+        "guest keccak broken"
+    );
     // the demo contract address and commitment block are provided by the host
     let contract: alloy_primitives::Address = risc0_zkvm::guest::env::read();
     let block: u64 = risc0_zkvm::guest::env::read();
