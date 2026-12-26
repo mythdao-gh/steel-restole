@@ -45,6 +45,34 @@
   vendoring `risc0-op-steel` (`OpSpecId`/`OpEvmFactory`/`OpBlockHeader`) and
   making the state oracle generic over `EvmFactory`.
 
+## Authenticating a journal (read this before consuming one on-chain)
+
+`Steel.validateCommitment` validates the 96-byte commitment `(id, digest, configID)`
+against `BLOCKHASH` — the **block**. It says nothing about bytes after it. A journal
+arrives as **calldata**, so a verifier that does `validateCommitment(journal[..96])`
+then `abi.decode(journal[96..])` is **forgeable**: an attacker pairs any recent
+block's (public) commitment with a fabricated tail claiming any repo/ref/anchor/commit.
+
+A journal with a tail (e.g. the blob-git read in `crates/steel-guest-test`) needs
+**both** checks, receipt first:
+
+1. **receipt** — the zkVM receipt (`seal` + `imageId`) proves a guest of that image
+   committed exactly these journal bytes;
+2. **commitment** — the journal's block is real and inside the EIP-2935 window.
+
+Upstream Steel's `examples/erc20-counter/contracts/src/Counter.sol` is the reference:
+`VERIFIER.verify(seal, IMAGE_ID, sha256(journalData))` then
+`Steel.validateCommitment(...)`. Pass the journal as **bytes** (not a digest):
+risc0 commits `sha256(journal)` while Airbender commits `keccak256(journal)` as 8
+words, so the digest belongs in the per-backend adapter. A zero `imageId` must fail
+closed.
+
+Tests built only from honest journals do not catch this — add an explicit negative:
+a real commitment plus a fabricated tail must be refused. (This was found in
+mythdao-gh/prawna's `BlobGitVerifier`: `validateCommitment` + `abi.decode(tail)` was
+forgeable until it took an `imageId`/seal and verified the receipt. See `PORTING.md`
+§3 for the full write-up.)
+
 Dependency versions in the workspace `Cargo.toml` track the upstream workspace at
 the pinned commit (alloy 2.0 / revm 38 / alloy-trie 0.8 / lighthouse-types
 `ca16245...`).

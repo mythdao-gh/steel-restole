@@ -96,3 +96,61 @@ fn fixtures_match_reference_journal() {
         );
     }
 }
+
+/// A negative test for the journal-authentication rule: `decode_journal` (the "just decode the
+/// tail" half of a verifier) happily accepts a **fabricated tail** attached to a real
+/// commitment. That is exactly why `Steel.validateCommitment` on its own is not sufficient to
+/// trust a journal with a tail — the receipt (seal + imageId) must authenticate the bytes.
+///
+/// This test documents the hole by demonstrating it is *detectable only by the receipt*: the
+/// decode-and-compare check passes for the forged payload.
+#[test]
+fn fabricated_tail_with_real_commitment_decodes() {
+    use alloy_primitives::{B256, U256};
+    use steel_conformance::blobgit::{
+        assert_journal_matches_vector, decode_journal, expected_tail, ref_names,
+    };
+    use steel_conformance::blobgit::BlobGitVector;
+
+    // a real (honest) commitment for a known block, plus the honest vector shape
+    let vector = BlobGitVector {
+        contract: alloy_primitives::Address::ZERO,
+        repo_id: U256::from(7u64),
+        ref_names: ref_names(),
+        commits: vec![B256::ZERO; 2],
+        anchor_root: B256::ZERO,
+        blob_hashes: vec![B256::ZERO],
+        block_number: 1,
+        block_hash: B256::ZERO,
+        chain_id: steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC.chain_id(),
+    };
+
+    // attacker: reuse a real commitment but fabricate a different tail claiming their own repo
+    let real_commitment = vector.commitment();
+    let mut forged = real_commitment.abi_encode();
+    let attacker = BlobGitVector {
+        repo_id: U256::from(999u64),
+        anchor_root: B256::repeat_byte(0xaa),
+        commits: vec![B256::repeat_byte(0xbb); 2],
+        ..vector.clone()
+    };
+    forged.extend_from_slice(&expected_tail(&attacker));
+
+    // the decode-and-compare check *passes* on the forgery: nothing in the journal itself
+    // distinguishes it from an honest one. Only the receipt can.
+    let (c, repo, anchor, names, commits, hashes) =
+        decode_journal(&forged).expect("forged tail decodes");
+    assert_eq!(c.digest, real_commitment.digest, "commitment still real");
+    assert_eq!(repo, U256::from(999u64), "attacker repo id");
+    assert_eq!(anchor, B256::repeat_byte(0xaa), "attacker anchor");
+    assert_eq!(names, ref_names());
+    assert_eq!(commits, vec![B256::repeat_byte(0xbb); 2], "attacker commits");
+    assert_eq!(hashes, vec![B256::ZERO]);
+    assert_ne!(forged[96..], expected_tail(&vector)[..], "tail differs from honest");
+
+    // and the *vector* check rejects it, because that check is anchored to the honest vector
+    assert!(
+        assert_journal_matches_vector(&forged, &vector).is_err(),
+        "the vector check must reject a fabricated tail"
+    );
+}

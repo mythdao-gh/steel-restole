@@ -106,6 +106,37 @@ alloy_sol_types::sol! {
 /// The guest commits [`BlobGitRead::journal`], whose first 96 bytes are the `Steel.sol`
 /// `Commitment` and whose tail is the ABI-encoded read result. The commitment binds the *block*
 /// only; the tail is what answers "did this proof say ref X is commit C".
+///
+/// # Authenticating the journal: the commitment is NOT enough
+///
+/// `Steel.validateCommitment` checks the 96-byte commitment against `BLOCKHASH` — the *block*.
+/// It says nothing about the bytes after it, and a journal arrives as **calldata**, so an
+/// attacker can pair any recent block's (public) commitment with a **fabricated tail**
+/// claiming any repo/ref/anchor/commit. A verifier that does
+/// `validateCommitment(journal[..96])` then `abi.decode(journal[96..])` is therefore
+/// **forgeable** — the tail is attacker-supplied.
+///
+/// Both checks are required and complementary:
+///
+/// 1. **receipt** — the zkVM receipt (`seal` + `imageId`) proves a guest of that image
+///    committed exactly these journal bytes. This is what authenticates the *journal*;
+/// 2. **commitment** — the journal's block is real and in the EIP-2935 window.
+///
+/// Do the receipt check first, so a forged tail reverts before touching `BLOCKHASH`. Upstream
+/// Steel's `examples/erc20-counter/contracts/src/Counter.sol` is the reference shape:
+///
+/// ```solidity
+/// bytes32 journalHash = sha256(journalData);
+/// VERIFIER.verify(seal, IMAGE_ID, journalHash);   // authenticates the journal bytes
+/// require(Steel.validateCommitment(commitment), ...); // authenticates the block
+/// ```
+///
+/// Note the journal is passed as **bytes**, not a digest: risc0 commits `sha256(journal)` while
+/// Airbender commits `keccak256(journal)` as 8 words, so the digest computation belongs in the
+/// per-backend adapter. A zero `imageId` must fail closed.
+///
+/// (This matters for any consumer of a journal that carries a tail, not just blob-git: the
+/// commitment authenticates the block, never the journal bytes.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlobGitRead {
     /// The repo identifier (`uint256(keccak256(abi.encode(owner, bytes32(name))))`).
@@ -191,10 +222,17 @@ impl BlobGitRead {
     /// - **inserting** a field shifts the dynamic-array offsets, so the decode *reverts*
     ///   (`TypeCheckFail` / short data) — safe;
     /// - **reordering** fields of the same static type is silently *misread* (swapping
-    ///   `repoId` and `anchorRoot` still decodes, with the values exchanged);
+    ///   `repoId` and `anchorRoot` still decodes, with the values exchanged) — and note a
+    ///   re-encode-and-compare does **not** catch this: a swapped pair round-trips
+    ///   byte-identically (`abi.encode(decode(swapped)) == swapped`), so only the receipt (the
+    ///   guest never committed that ordering) or a comparison against an externally derived
+    ///   encoding (`expected_tail()` here) does;
     /// - **removing** a field, or shortening, fails the decode (`Overrun`).
     ///
     /// All four verified against both alloy's `abi_decode_params` and solc's `abi.decode`.
+    ///
+    /// In every case the *only* thing that authenticates the tail is the zkVM receipt — the
+    /// commitment authenticates the block, never the journal bytes.
     ///
     /// The first 96 bytes (the `Steel.Commitment`) are the stable part — `Steel.sol`'s own
     /// ABI — and must never move.
@@ -216,7 +254,10 @@ impl BlobGitRead {
     /// [`BlobGitRead::encode_tail`].
     ///
     /// The first 96 bytes are exactly `commitment.abi_encode()`, so the on-chain verifier can
-    /// slice them off, call `Steel.validateCommitment`, then `abi.decode` the remainder.
+    /// slice them off and call `Steel.validateCommitment`. **That alone is not enough** — see
+    /// the note on [`BlobGitRead`]: the journal bytes must also be authenticated by the zkVM
+    /// receipt (`seal` + `imageId`) before the tail is trusted, or a caller can attach a
+    /// fabricated tail to any real block's commitment.
     pub fn journal(&self, commitment: &steel_core::Commitment) -> Vec<u8> {
         let mut out = commitment.abi_encode();
         out.extend_from_slice(&self.encode_tail());

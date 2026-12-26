@@ -164,6 +164,37 @@ pub fn journal_words(commitment: &Commitment) -> [u32; 8] {
 `journal_bytes(commitment)` still exposes the full ABI journal for cross-backend comparison.
 Every backend's binding must be documented and deterministically re-derivable off-chain.
 
+### Authenticating a journal on-chain: the commitment is NOT enough
+
+`Steel.validateCommitment` checks the 96-byte commitment against `BLOCKHASH` — the *block*.
+It says nothing about any bytes after it. A journal arrives as **calldata**, so an attacker can
+pair any recent block's (public) commitment with a **fabricated tail** and a verifier that does
+`validateCommitment(journal[..96])` then `abi.decode(journal[96..])` will **accept a forgery**.
+
+Any journal that carries more than the commitment (e.g. `steel-guest-test`'s blob-git read,
+which appends `abi_encode_params(repoId, anchorRoot, refNames, commits, blobHashes)`) must
+authenticate the journal bytes themselves with the zkVM receipt (`seal` + `imageId`) — the two
+checks are complementary:
+
+1. **receipt** — a guest of `imageId` committed exactly these journal bytes;
+2. **commitment** — the journal's block is real and inside the EIP-2935 window.
+
+Put the receipt check **first**, so a forged tail reverts before touching `BLOCKHASH`. Upstream
+Steel's `examples/erc20-counter/contracts/src/Counter.sol` is the reference shape:
+
+```solidity
+bytes32 journalHash = sha256(journalData);
+VERIFIER.verify(seal, IMAGE_ID, journalHash);       // authenticates the journal bytes
+require(Steel.validateCommitment(commitment), ...); // authenticates the block
+```
+
+Pass the journal as **bytes**, not a digest: risc0 commits `sha256(journal)` while Airbender
+commits `keccak256(journal)` as 8 words, so the digest computation belongs in the per-backend
+adapter. A zero `imageId` must fail closed.
+
+A test suite built only from honest journals will not catch this — the forgery case needs an
+explicit negative test (a real commitment + a fabricated tail must be refused).
+
 ---
 
 ## 4. Guest program

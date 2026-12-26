@@ -77,6 +77,12 @@ RUSTUP_TOOLCHAIN=nightly-2026-08-18 cargo test -p steel-airbender-methods
 cd contracts && forge test
 ```
 
+> **Consuming a journal on-chain?** `Steel.validateCommitment` authenticates the
+> *block*, not the journal bytes. A journal arrives as calldata, so a tail appended
+> after the 96-byte commitment is attacker-supplied until the zkVM receipt
+> (`seal` + `imageId`) proves a guest committed exactly those bytes. Verify the
+> receipt first, then the commitment. See `PORTING.md` §3 and `VENDORED.md`.
+
 ## How the state oracle works
 
 1. `init(chain_spec, block)` resolves the commitment block header + `Commitment`.
