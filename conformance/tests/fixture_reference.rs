@@ -107,10 +107,10 @@ fn fixtures_match_reference_journal() {
 #[test]
 fn fabricated_tail_with_real_commitment_decodes() {
     use alloy_primitives::{B256, U256};
+    use steel_conformance::blobgit::BlobGitVector;
     use steel_conformance::blobgit::{
         assert_journal_matches_vector, decode_journal, expected_tail, ref_names,
     };
-    use steel_conformance::blobgit::BlobGitVector;
 
     // a real (honest) commitment for a known block, plus the honest vector shape
     let vector = BlobGitVector {
@@ -144,9 +144,17 @@ fn fabricated_tail_with_real_commitment_decodes() {
     assert_eq!(repo, U256::from(999u64), "attacker repo id");
     assert_eq!(anchor, B256::repeat_byte(0xaa), "attacker anchor");
     assert_eq!(names, ref_names());
-    assert_eq!(commits, vec![B256::repeat_byte(0xbb); 2], "attacker commits");
+    assert_eq!(
+        commits,
+        vec![B256::repeat_byte(0xbb); 2],
+        "attacker commits"
+    );
     assert_eq!(hashes, vec![B256::ZERO]);
-    assert_ne!(forged[96..], expected_tail(&vector)[..], "tail differs from honest");
+    assert_ne!(
+        forged[96..],
+        expected_tail(&vector)[..],
+        "tail differs from honest"
+    );
 
     // and the *vector* check rejects it, because that check is anchored to the honest vector
     assert!(
