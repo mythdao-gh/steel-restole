@@ -186,10 +186,15 @@ impl BlobGitRead {
     ///
     /// - **appending** a field is silently ignored by an old consumer — no revert, no
     ///   misread, but the new field is never checked. Dangerous only if it was meant to be
-    ///   binding;
+    ///   binding (a consumer asking about it should get a refusal, not a silent zero — which
+    ///   is why the on-chain decoder's length check matters);
+    /// - **inserting** a field shifts the dynamic-array offsets, so the decode *reverts*
+    ///   (`TypeCheckFail` / short data) — safe;
     /// - **reordering** fields of the same static type is silently *misread* (swapping
     ///   `repoId` and `anchorRoot` still decodes, with the values exchanged);
-    /// - **removing** a field, or shortening, fails the decode (short data / `Overrun`).
+    /// - **removing** a field, or shortening, fails the decode (`Overrun`).
+    ///
+    /// All four verified against both alloy's `abi_decode_params` and solc's `abi.decode`.
     ///
     /// The first 96 bytes (the `Steel.Commitment`) are the stable part — `Steel.sol`'s own
     /// ABI — and must never move.
