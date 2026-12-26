@@ -167,6 +167,32 @@ impl BlobGitRead {
     /// Encoded with `abi_encode_params` (a flat parameter list, no outer offset word), so a
     /// Solidity consumer decodes it with
     /// `abi.decode(tail, (uint256, bytes32, bytes32[], bytes32[], bytes32[]))`.
+    ///
+    /// # Changing this layout is a joint edit
+    ///
+    /// A tail change is **not** a drop-in here: the on-chain verifier's decoder
+    /// (`BlobGitVerifier`/`BlobGitJournal` in mythdao-gh/prawna) must be updated in the same
+    /// change, and the test vector (`conformance/src/blobgit.rs`) bumped so both sides pin the
+    /// new shape. That decoder does its own length check (`tail.length !=
+    /// abi.encode(...).length` → `TrailingData`), so an appended field is rejected there. A
+    /// consumer that merely calls `abi.decode` without that check would *not* reject it — see
+    /// below.
+    ///
+    /// Be precise about *why*, because the intuitive claim is wrong. `abi.decode` on a flat
+    /// tuple does **not** reject a longer payload — both Solidity's `abi.decode` and alloy's
+    /// `SolValue::abi_decode_params` **ignore trailing bytes** (verified: appending a `uint64`
+    /// to this tail still decodes as these five fields, and in Solidity `abi.decode` returns
+    /// `ok=true`). So:
+    ///
+    /// - **appending** a field is silently ignored by an old consumer — no revert, no
+    ///   misread, but the new field is never checked. Dangerous only if it was meant to be
+    ///   binding;
+    /// - **reordering** fields of the same static type is silently *misread* (swapping
+    ///   `repoId` and `anchorRoot` still decodes, with the values exchanged);
+    /// - **removing** a field, or shortening, fails the decode (short data / `Overrun`).
+    ///
+    /// The first 96 bytes (the `Steel.Commitment`) are the stable part — `Steel.sol`'s own
+    /// ABI — and must never move.
     pub fn encode_tail(&self) -> Vec<u8> {
         let names: Vec<B256> = self.ref_names.iter().copied().map(B256::from).collect();
         let commits: Vec<B256> = self.commits.iter().copied().map(B256::from).collect();

@@ -13,12 +13,12 @@ checks. **No host preflight**: the guest pulls chain state through the VM via a 
 
 ```text
 crates/steel-core/      vendored zkVM-agnostic Steel v3 core (no zkVM deps)
-crates/steel-guest-test/ shared demo + conformance app logic for guests
+crates/steel-guest-test/ shared demo + conformance + blob-git read app logic for guests
 backends/risc0/         risc0 backend (stable toolchain, in the root workspace)
 backends/ziren/         Ziren (zkMIPS) backend (separate workspace, nightly)
 backends/airbender/     Airbender (RISC-V) backend (separate workspace, nightly)
 conformance/            pinned fixture set + expected 96-byte journals
-contracts/              Steel.sol + Foundry tests (unmodified upstream contracts)
+contracts/              Steel.sol + Foundry tests (Base configIDs added; see VENDORED.md)
 PORTING.md              the backend plug-in contract ("how to plug in a new zkVM")
 VENDORED.md             upstream pin, vendored deltas, backend toolchains
 PLAN.md                 the working plan and its phase history
