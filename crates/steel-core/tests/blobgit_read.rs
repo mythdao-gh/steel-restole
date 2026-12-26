@@ -20,7 +20,7 @@ use alloy::{
     providers::{Provider, ProviderBuilder, ext::AnvilApi},
     rpc::types::TransactionRequest,
 };
-use alloy_primitives::{Address, B256, Bytes, U256, address, b256, hex};
+use alloy_primitives::{Address, B256, Bytes, U256, address, hex};
 use alloy_sol_types::SolCall;
 use steel_core::{
     Contract, EvmBlockHeader, SteelGuestEnv,
@@ -151,7 +151,7 @@ async fn blobgit_refs_and_anchor_via_oracle() {
         .expect("recorded anchors");
 
     // phase 2: validation. The host now hands over the ProofDb for exactly the served accesses.
-    let mut env = oracle_env.finalize().expect("finalize");
+    let env = oracle_env.finalize().expect("finalize");
     let validated_refs = Contract::new(git, &env)
         .call_builder(&BlobGit::refsBatchCall {
             repoId: repo_id,
