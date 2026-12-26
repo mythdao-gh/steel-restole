@@ -455,6 +455,125 @@ mod tests {
                 b256!("0x202282dfd194679c471f446981a01db38ef93a967c19cfc1596f92a45ac1de69")
             );
         }
+
+        /// The same chains modelled upstream in `risc0-op-steel`, where the ladder is keyed by
+        /// `OpSpecId` (discriminants 100..=109) instead of Ethereum [`SpecId`]. Those specs
+        /// therefore digest *differently* to the projected ones above — this is the no-mixing
+        /// rule, and it is pinned so a regression in either direction is caught.
+        ///
+        /// Values recomputed independently from the tagged-struct scheme
+        /// (`ChainSpec(chain_id,forks)` over `H(spec_u32 || "Timestamp"/"Block" || value)`)
+        /// over the OP ladder, and they match upstream `risc0-op-steel`'s own test constants.
+        const UPSTREAM_OP_BASE_MAINNET_DIGEST: B256 =
+            b256!("0xd16332d74ced8e4fa1cc0810be6d01ea607018745cba80c230a4b79498c513ef");
+        const UPSTREAM_OP_BASE_SEPOLIA_DIGEST: B256 =
+            b256!("0x3519660d6ecbd34367740f5ca18449cba8b389594f69f177bbf21c46e505c61e");
+
+        #[test]
+        fn base_projected_digests_differ_from_upstream_op_specs() {
+            // our projected Base specs must NOT carry the upstream OP-steel digest
+            assert_ne!(
+                BASE_MAINNET_CHAIN_SPEC.digest(),
+                UPSTREAM_OP_BASE_MAINNET_DIGEST
+            );
+            assert_ne!(
+                BASE_SEPOLIA_CHAIN_SPEC.digest(),
+                UPSTREAM_OP_BASE_SEPOLIA_DIGEST
+            );
+            // and the two upstream-shaped constants are distinct from each other, and non-zero
+            assert_ne!(
+                UPSTREAM_OP_BASE_MAINNET_DIGEST,
+                UPSTREAM_OP_BASE_SEPOLIA_DIGEST
+            );
+            assert_ne!(UPSTREAM_OP_BASE_MAINNET_DIGEST, B256::ZERO);
+
+            // a consumer must pin exactly one set: refuse the other shape outright
+            let pinned = BASE_MAINNET_CHAIN_SPEC.digest();
+            assert!(pinned != UPSTREAM_OP_BASE_MAINNET_DIGEST);
+        }
+
+        /// Reproduces the upstream OP-ladder digest from scratch, so the constants above are
+        /// not taken on trust from a comment.
+        #[test]
+        fn upstream_op_digest_is_reproducible() {
+            use sha2::{Digest, Sha256};
+
+            // op-revm OpSpecId discriminants
+            const BEDROCK: u32 = 100;
+            const REGOLITH: u32 = 101;
+            const CANYON: u32 = 102;
+            const ECOTONE: u32 = 103;
+            const FJORD: u32 = 104;
+            const GRANITE: u32 = 105;
+            const HOLOCENE: u32 = 106;
+            const ISTHMUS: u32 = 107;
+            const JOVIAN: u32 = 108;
+            const KARST: u32 = 109;
+
+            fn fork(spec: u32, cond: ForkCondition) -> [u8; 32] {
+                let mut h = Sha256::new();
+                h.update(spec.to_le_bytes());
+                match cond {
+                    ForkCondition::Block(n) => {
+                        h.update(b"Block");
+                        h.update(n.to_le_bytes());
+                    }
+                    ForkCondition::Timestamp(ts) => {
+                        h.update(b"Timestamp");
+                        h.update(ts.to_le_bytes());
+                    }
+                }
+                h.finalize().into()
+            }
+
+            fn chain(chain_id: u64, forks: &[(u32, ForkCondition)]) -> B256 {
+                let tag = Sha256::digest(b"ChainSpec(chain_id,forks)");
+                let mut h = Sha256::new();
+                h.update(tag);
+                for (spec, cond) in forks {
+                    h.update(fork(*spec, cond.clone()));
+                }
+                h.update(chain_id.to_le_bytes());
+                h.update(u16::try_from(forks.len()).unwrap().to_le_bytes());
+                B256::from(<[u8; 32]>::from(h.finalize()))
+            }
+
+            use ForkCondition::{Block, Timestamp};
+            let mainnet = [
+                (BEDROCK, Block(0)),
+                (REGOLITH, Timestamp(0)),
+                (CANYON, Timestamp(1_704_992_401)),
+                (ECOTONE, Timestamp(1_710_374_401)),
+                (FJORD, Timestamp(1_720_627_201)),
+                (GRANITE, Timestamp(1_726_070_401)),
+                (HOLOCENE, Timestamp(1_736_445_601)),
+                (ISTHMUS, Timestamp(1_746_806_401)),
+                (JOVIAN, Timestamp(1_764_691_201)),
+                (KARST, Timestamp(1_779_386_400)),
+            ];
+            let sepolia = [
+                (BEDROCK, Block(0)),
+                (REGOLITH, Timestamp(0)),
+                (CANYON, Timestamp(1_699_981_200)),
+                (ECOTONE, Timestamp(1_708_534_800)),
+                (FJORD, Timestamp(1_716_998_400)),
+                (GRANITE, Timestamp(1_723_478_400)),
+                (HOLOCENE, Timestamp(1_732_633_200)),
+                (ISTHMUS, Timestamp(1_744_905_600)),
+                (JOVIAN, Timestamp(1_763_568_001)),
+                (KARST, Timestamp(1_776_708_000)),
+            ];
+            assert_eq!(
+                chain(8453, &mainnet),
+                UPSTREAM_OP_BASE_MAINNET_DIGEST,
+                "upstream OP-stack Base mainnet digest"
+            );
+            assert_eq!(
+                chain(84532, &sepolia),
+                UPSTREAM_OP_BASE_SEPOLIA_DIGEST,
+                "upstream OP-stack Base Sepolia digest"
+            );
+        }
     }
 
     #[test]

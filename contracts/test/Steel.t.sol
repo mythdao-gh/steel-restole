@@ -88,6 +88,49 @@ contract SteelTest is Test {
         );
     }
 
+    /// The upstream `risc0-op-steel` Base specs digest differently (they hash an `OpSpecId`
+    /// ladder). This crate's `configID()` returns the projected digest, so a proof built
+    /// against upstream's spec must not validate — the no-mixing rule.
+    function test_ChainSpec_BaseRejectsUpstreamOpDigests() public pure {
+        assertTrue(
+            ChainSpec.configID(8453) != ChainSpec.UPSTREAM_OP_BASE_MAINNET_CONFIG_ID,
+            "Base mainnet must not return the upstream OP digest"
+        );
+        assertTrue(
+            ChainSpec.configID(84532) != ChainSpec.UPSTREAM_OP_BASE_SEPOLIA_CONFIG_ID,
+            "Base Sepolia must not return the upstream OP digest"
+        );
+        // the two upstream constants are distinct, and neither is zero
+        assertTrue(ChainSpec.UPSTREAM_OP_BASE_MAINNET_CONFIG_ID != ChainSpec.UPSTREAM_OP_BASE_SEPOLIA_CONFIG_ID);
+        assertTrue(ChainSpec.UPSTREAM_OP_BASE_MAINNET_CONFIG_ID != bytes32(0));
+    }
+
+    /// A Base journal must be checked against the projected digest, never the upstream one.
+    function test_ValidateCommitment_BaseRejectsUpstreamConfigID() public {
+        vm.roll(block.number + 10);
+        uint256 targetBlockNumber = block.number - 5;
+        bytes32 targetBlockHash = blockhash(targetBlockNumber);
+        assertTrue(targetBlockHash != bytes32(0), "Test setup: blockhash(target) is zero");
+
+        // a Base mainnet commitment carrying the upstream OP-steel digest
+        Steel.Commitment memory c =
+            createCommitment(uint240(targetBlockNumber), 0, targetBlockHash);
+        c.configID = ChainSpec.UPSTREAM_OP_BASE_MAINNET_CONFIG_ID;
+        // validating against Base mainnet's projected digest must revert InvalidConfigID
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Steel.InvalidConfigID.selector,
+                ChainSpec.configID(8453),
+                ChainSpec.UPSTREAM_OP_BASE_MAINNET_CONFIG_ID
+            )
+        );
+        verifier.validateCommitmentWithConfig(c, ChainSpec.configID(8453));
+
+        // and the projected digest is the one that is accepted
+        c.configID = ChainSpec.configID(8453);
+        verifier.validateCommitmentWithConfig(c, ChainSpec.configID(8453));
+    }
+
     function test_ValidateCommitment_WrongConfigID() public {
         vm.roll(block.number + 10);
         uint256 targetBlockNumber = block.number - 5;

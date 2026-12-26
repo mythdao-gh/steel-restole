@@ -28,7 +28,18 @@
   spec digests (`0xacdf350b…0408` mainnet, `0x202282df…de69` Sepolia), pinned in
   `crates/steel-core/src/ethereum.rs` and in `contracts/src/Steel.sol`'s
   `ChainSpec.configID` — they differ from upstream `risc0-op-steel`'s
-  `BASE_MAINNET_CHAIN_SPEC.digest()`. Known OP-stack gaps this projection does
+  `BASE_MAINNET_CHAIN_SPEC.digest()` because that hashes an `OpSpecId` ladder
+  (discriminants 100..=109) where ours hashes Ethereum `SpecId`s:
+  - upstream OP Base mainnet: `0xd16332d74ced8e4fa1cc0810be6d01ea607018745cba80c230a4b79498c513ef`
+  - upstream OP Base Sepolia: `0x3519660d6ecbd34367740f5ca18449cba8b389594f69f177bbf21c46e505c61e`
+
+  Both are recomputed from scratch in `steel-core`'s
+  `spec_digest::upstream_op_digest_is_reproducible` test (and match upstream's
+  own test constants), and the no-mixing rule is asserted in Rust
+  (`base_projected_digests_differ_from_upstream_op_specs`) and on-chain
+  (`Steel.ChainSpec.UPSTREAM_OP_BASE_*_CONFIG_ID`, which `configID()` does not
+  accept). Pin one set or the other; a proof from a real `risc0-op-steel` Base
+  prover will not validate against the projected digest. Known OP-stack gaps this projection does
   not model: Base's RIP-7212 `P256VERIFY` (0x100) is active from Fjord, but the
   Ethereum ladder only enables it at Osaka; full OP-stack support means
   vendoring `risc0-op-steel` (`OpSpecId`/`OpEvmFactory`/`OpBlockHeader`) and

@@ -163,6 +163,18 @@ library ChainSpec {
     uint256 internal constant BASE_MAINNET_CHAIN_ID = 8453;
     uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84532;
 
+    /// @dev The same two chains modelled upstream in `risc0-op-steel`, whose chain specs are
+    /// keyed by `OpSpecId` (discriminants 100..=109) rather than Ethereum `SpecId`s. Their
+    /// digests therefore *differ* from the projected ones `configID()` returns below.
+    ///
+    /// These constants are NOT accepted by `configID()`: a proof produced against an upstream
+    /// `risc0-op-steel` Base spec must not validate here (and vice versa). They are exposed so
+    /// a verifier that needs to refuse the other shape can name it.
+    bytes32 internal constant UPSTREAM_OP_BASE_MAINNET_CONFIG_ID =
+        hex"d16332d74ced8e4fa1cc0810be6d01ea607018745cba80c230a4b79498c513ef";
+    bytes32 internal constant UPSTREAM_OP_BASE_SEPOLIA_CONFIG_ID =
+        hex"3519660d6ecbd34367740f5ca18449cba8b389594f69f177bbf21c46e505c61e";
+
     /// @dev Error selector: 0x45b21e77
     error UnknownChainId(uint256 chainID);
 
