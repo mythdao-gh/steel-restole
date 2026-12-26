@@ -5916,6 +5916,7 @@ dependencies = [
 name = "steel-conformance"
 version = "0.0.1"
 dependencies = [
+ "alloy",
  "alloy-primitives",
  "alloy-sol-types",
  "anyhow",
@@ -5968,6 +5969,7 @@ version = "0.0.1"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
+ "serde",
  "steel-core",
 ]
 

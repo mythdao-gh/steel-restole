@@ -3674,6 +3674,7 @@ version = "0.0.1"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
+ "serde",
  "steel-core",
 ]
 

@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The guest binaries to package (each becomes `dist/<name>/`).
-/// The first is the demo oracle guest; the second is the conformance guest.
-const GUEST_BINS: &[&str] = &["airbender-guest-steel", "conformance"];
+/// The first is the demo oracle guest; the others are the conformance and blob-git guests.
+const GUEST_BINS: &[&str] = &["airbender-guest-steel", "conformance", "blobgit"];
 /// Target triple the guest is built for.
 const TARGET: &str = "riscv32im-risc0-zkvm-elf";
 /// The toolchain the guest requires (matches `guest/rust-toolchain.toml`).
@@ -41,6 +41,7 @@ fn main() {
     for path in [
         guest_dir.join("src").join("main.rs"),
         guest_dir.join("src").join("bin").join("conformance.rs"),
+        guest_dir.join("src").join("bin").join("blobgit.rs"),
         guest_dir.join("Cargo.toml"),
         guest_dir.join("Cargo.lock"),
         // the guest's path deps live outside its directory

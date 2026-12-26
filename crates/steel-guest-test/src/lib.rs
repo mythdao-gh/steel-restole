@@ -18,7 +18,8 @@
 //! initialized to 42 at deployment), once against the recording oracle environment and once
 //! against the validated environment; the backend then commits the 96-byte commitment journal.
 
-use alloy_primitives::{Address, U256, hex};
+use alloy_primitives::{Address, B256, U256, hex};
+use alloy_sol_types::SolValue;
 use steel_core::{SteelGuestEnv, ethereum::EthCallError};
 
 /// The value stored in slot 0 by the constructor.
@@ -72,4 +73,146 @@ pub fn conformance_app<E: SteelGuestEnv>(env: &mut E) -> Result<U256, EthCallErr
             account: Address::ZERO,
         },
     )
+}
+
+// --- blob-git registry read ------------------------------------------------
+
+alloy_sol_types::sol! {
+    /// The `BlobGit` read surface (see prawna's `contracts/src/BlobGit.sol`).
+    ///
+    /// `refs` is a `mapping(uint256 => mapping(bytes32 => bytes32))`; `refsBatch` reads N refs in
+    /// one view call (one tx, one proof per touched account). `repoOf` returns the repo struct
+    /// carrying the anchor root, and the `blob*Of` calls read the repo's blob-anchor surface.
+    #[derive(Debug, PartialEq, Eq)]
+    contract BlobGit {
+        struct Repo {
+            address owner;
+            bytes32 anchorRoot;
+            uint64 updatedAt;
+            bool exists;
+        }
+
+        function refs(uint256 repoId, bytes32 refName) external view returns (bytes32);
+        function refsBatch(uint256 repoId, bytes32[] names) external view returns (bytes32[] out);
+        function repoOf(uint256 repoId) external view returns (Repo memory);
+        function blobAnchorOf(uint256 repoId) external view returns (bytes32);
+        function blobHashesOf(uint256 repoId) external view returns (bytes32[] memory);
+        function blobLocationsOf(uint256 repoId) external view returns (uint256[] memory);
+    }
+}
+
+/// The result of a blob-git public read: everything the on-chain verifier needs to check.
+///
+/// The guest commits [`BlobGitRead::journal`], whose first 96 bytes are the `Steel.sol`
+/// `Commitment` and whose tail is the ABI-encoded read result. The commitment binds the *block*
+/// only; the tail is what answers "did this proof say ref X is commit C".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobGitRead {
+    /// The repo identifier (`uint256(keccak256(abi.encode(owner, bytes32(name))))`).
+    pub repo_id: U256,
+    /// The repo's anchor root (`sha256` of the canonical repo payload).
+    pub anchor_root: Vec<u8>,
+    /// The ref names that were queried, in the order the guest requested them.
+    pub ref_names: Vec<[u8; 32]>,
+    /// The commit each ref resolves to, in the same order as [`ref_names`].
+    pub commits: Vec<[u8; 32]>,
+    /// The repo's blob versioned hashes (`blobHashesOf`), the anchor's blob set.
+    pub blob_hashes: Vec<[u8; 32]>,
+}
+
+impl BlobGitRead {
+    /// Executes the read against any guest environment: one `refsBatch` view call for the ref
+    /// table, plus the anchor's blob-hash list.
+    ///
+    /// Run it twice per guest run — once against the recording oracle environment and once
+    /// against the validated environment — and assert the two results agree.
+    pub fn read<E: SteelGuestEnv>(
+        env: &mut E,
+        contract: Address,
+        repo_id: U256,
+        ref_names: &[[u8; 32]],
+    ) -> Result<Self, EthCallError> {
+        let names: Vec<B256> = ref_names.iter().copied().map(B256::from).collect();
+        let commits = env
+            .call(
+                contract,
+                &BlobGit::refsBatchCall {
+                    repoId: repo_id,
+                    names: names.clone(),
+                },
+            )?
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        let anchor_root = env
+            .call(contract, &BlobGit::blobAnchorOfCall { repoId: repo_id })?
+            .0;
+        let blob_hashes = env
+            .call(contract, &BlobGit::blobHashesOfCall { repoId: repo_id })?
+            .into_iter()
+            .map(|h| h.0)
+            .collect();
+        Ok(Self {
+            repo_id,
+            anchor_root: anchor_root.to_vec(),
+            ref_names: ref_names.to_vec(),
+            commits,
+            blob_hashes,
+        })
+    }
+
+    /// The ABI-encoded read tail: `(uint256 repoId, bytes32 anchorRoot, bytes32[] refNames,
+    /// bytes32[] commits, bytes32[] blobHashes)`.
+    ///
+    /// Encoded with `abi_encode_params` (a flat parameter list, no outer offset word), so a
+    /// Solidity consumer decodes it with
+    /// `abi.decode(tail, (uint256, bytes32, bytes32[], bytes32[], bytes32[]))`.
+    pub fn encode_tail(&self) -> Vec<u8> {
+        let names: Vec<B256> = self.ref_names.iter().copied().map(B256::from).collect();
+        let commits: Vec<B256> = self.commits.iter().copied().map(B256::from).collect();
+        let hashes: Vec<B256> = self.blob_hashes.iter().copied().map(B256::from).collect();
+        (
+            self.repo_id,
+            B256::from_slice(&self.anchor_root),
+            names,
+            commits,
+            hashes,
+        )
+            .abi_encode_params()
+    }
+
+    /// Builds the full guest journal: the 96-byte `Steel.sol` commitment followed by
+    /// [`BlobGitRead::encode_tail`].
+    ///
+    /// The first 96 bytes are exactly `commitment.abi_encode()`, so the on-chain verifier can
+    /// slice them off, call `Steel.validateCommitment`, then `abi.decode` the remainder.
+    pub fn journal(&self, commitment: &steel_core::Commitment) -> Vec<u8> {
+        let mut out = commitment.abi_encode();
+        out.extend_from_slice(&self.encode_tail());
+        out
+    }
+}
+
+/// The request the host passes to a blob-git read guest.
+///
+/// The guest reads this (via the VM's native input channel), opens the oracle for `block`,
+/// runs [`BlobGitRead::read`] against the recording environment and again against the validated
+/// environment, and commits `commitment.abi_encode() || read.encode_tail()`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BlobGitReadRequest {
+    /// The chain the guest validates against (`EthChainSpec::from_chain_id`).
+    pub chain_id: u64,
+    /// The `BlobGit` contract address.
+    pub contract: Address,
+    /// The repo identifier (`uint256(keccak256(abi.encode(owner, bytes32(name))))`).
+    pub repo_id: [u8; 32],
+    /// The ref names to prove; keep this bounded (witness size grows with slots × trie depth).
+    pub ref_names: Vec<[u8; 32]>,
+}
+
+impl BlobGitReadRequest {
+    /// Resolves the request's chain spec.
+    pub fn chain_spec(&self) -> Option<&'static steel_core::ethereum::EthChainSpec> {
+        steel_core::ethereum::EthChainSpec::from_chain_id(self.chain_id)
+    }
 }

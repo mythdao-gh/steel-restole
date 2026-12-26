@@ -9,3 +9,4 @@ license = "Apache-2.0"
 steel-core = { workspace = true }
 alloy-sol-types = { workspace = true }
 alloy-primitives = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
