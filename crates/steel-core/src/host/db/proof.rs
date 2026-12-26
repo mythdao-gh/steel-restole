@@ -256,20 +256,6 @@ impl<N: Network, P: Provider<N>> ProofDb<ProviderDb<N, P>> {
             .filter_map(|address| proofs.get(address))
             .flat_map(|proof| proof.account_proof.iter());
         let state_trie = MerkleTrie::from_rlp_nodes(state_nodes).context("accountProof invalid")?;
-        for (a, keys) in &self.accounts {
-            let v = proofs.get(a).map(|p| &p.account);
-            eprintln!(
-                "ORACLE PROOF DBG {a}: keys={:?} proof={:?}",
-                keys.len(),
-                v.map(|acc| (acc.nonce, acc.balance))
-            );
-        }
-        eprintln!(
-            "ORACLE PROOF DBG state_trie size={} root={}",
-            state_trie.size(),
-            state_trie.hash_slow()
-        );
-
         let mut storage_tries: B256HashMap<MerkleTrie> = B256HashMap::default();
         for (address, storage_keys) in &self.accounts {
             // if no storage keys have been accessed, we don't need to prove anything
