@@ -80,8 +80,7 @@ impl<P: Provider<alloy::network::Ethereum> + Clone + 'static> EthOracleRisc0<P> 
                     let query: OracleQuery =
                         CborCodec::decode(&from_guest).map_err(|err| anyhow::anyhow!(err))?;
                     let response: OracleResponse = oracle.borrow_mut().handle_query(query)?;
-                    let bytes =
-                        CborCodec::encode(&response).map_err(|err| anyhow::anyhow!(err))?;
+                    let bytes = CborCodec::encode(&response).map_err(|err| anyhow::anyhow!(err))?;
                     let chunks: Vec<Vec<u8>> =
                         bytes.chunks(FRAME_SIZE).map(<[u8]>::to_vec).collect();
                     let sizes: Vec<u8> = chunks
