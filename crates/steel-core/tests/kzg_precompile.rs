@@ -7,8 +7,8 @@
 #![cfg(feature = "host")]
 use alloy::providers::{ProviderBuilder, ext::AnvilApi};
 use alloy_primitives::{Address, Bytes, address, hex};
-use steel_core::{Contract, EvmBlockHeader};
 use steel_core::ethereum::{EthEvmEnv, STEEL_TEST_PRAGUE_CHAIN_SPEC};
+use steel_core::{Contract, EvmBlockHeader};
 
 const COMMITMENT: &str = "8f59a8d2a1a625a17f3fea0fe5eb8c896db3764f3185481bc22f91b4aaffcca25f26936857bc3a7c2539ea8ec3a952b7";
 const Z: &str = "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000";
@@ -38,7 +38,9 @@ async fn kzg_precompile_in_guest_env() {
     let slot_contract: Address = address!("00000000000000000000000000000000000000aa");
     p.anvil_set_code(
         slot_contract,
-        Bytes::from(hex::decode("602a600055600b6011600039600b6000f360005460005260206000f3").unwrap()),
+        Bytes::from(
+            hex::decode("602a600055600b6011600039600b6000f360005460005260206000f3").unwrap(),
+        ),
     )
     .await
     .unwrap();
@@ -73,5 +75,9 @@ async fn kzg_precompile_in_guest_env() {
     println!("host   ={}", hex::encode(&host_out));
     println!("guest  ={}", hex::encode(&guest_out));
     assert_eq!(host_out, guest_out, "KZG precompile differs host vs guest");
-    assert_eq!(guest_out.len(), 64, "expected FIELD_ELEMENTS_PER_BLOB ++ BLS_MODULUS");
+    assert_eq!(
+        guest_out.len(),
+        64,
+        "expected FIELD_ELEMENTS_PER_BLOB ++ BLS_MODULUS"
+    );
 }
