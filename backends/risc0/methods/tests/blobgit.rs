@@ -20,22 +20,33 @@ use alloy::providers::{ProviderBuilder, WalletProvider};
 use risc0_guest_methods::BLOBGIT_ELF;
 use risc0_zkvm::{ExecutorEnv, default_executor};
 use steel_conformance::blobgit::{assert_journal_matches_vector, seed_blobgit};
-use steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC;
+use steel_core::ethereum::{BASE_MAINNET_CHAIN_SPEC, STEEL_TEST_PRAGUE_CHAIN_SPEC};
 use steel_guest_test::BlobGitReadRequest;
 use steel_risc0_host::EthOracleRisc0;
 
 const PORT: u16 = 18546;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn blobgit_read_guest_end_to_end() {
-    let chain_id = STEEL_TEST_PRAGUE_CHAIN_SPEC.chain_id();
-    let fork = STEEL_TEST_PRAGUE_CHAIN_SPEC.active_fork(0, 0).unwrap();
+/// Runs the blob-git read guest against an anvil configured for `chain_spec` (at `port`) and
+/// asserts the journal matches the seeded vector.
+async fn run_for_chain_spec(chain_spec: &steel_core::ethereum::EthChainSpec, port: u16) {
+    let chain_id = chain_spec.chain_id();
+    // anvil's blocks are stamped "now", so run it at the newest fork in the spec; that is
+    // also the fork the guest resolves for the latest block it reads.
+    let fork = chain_spec
+        .forks
+        .keys()
+        .next_back()
+        .expect("chain spec has forks");
     let provider = ProviderBuilder::new()
         .connect_anvil_with_wallet_and_config(|anvil| {
-            anvil
-                .chain_id(chain_id)
-                .port(PORT)
-                .args(["--hardfork", fork.to_string().as_str()])
+            // `--network ethereum` keeps anvil on the Ethereum fork ladder even for chain ids
+            // it would otherwise infer as OP-stack (8453/84532), so the hardfork name resolves.
+            anvil.chain_id(chain_id).port(port).args([
+                "--hardfork",
+                fork.to_string().as_str(),
+                "--network",
+                "ethereum",
+            ])
         })
         .unwrap();
     let signer = provider.default_signer_address();
@@ -44,8 +55,8 @@ async fn blobgit_read_guest_end_to_end() {
         .expect("seed BlobGit vector");
 
     // host side: install the RPC-backed state oracle and execute the guest — no preflight
-    let rpc_url = format!("http://localhost:{PORT}");
-    let chain_spec = STEEL_TEST_PRAGUE_CHAIN_SPEC.clone();
+    let rpc_url = format!("http://localhost:{port}");
+    let chain_spec = chain_spec.clone();
     let request = BlobGitReadRequest {
         chain_id,
         contract: vector.contract,
@@ -75,4 +86,17 @@ async fn blobgit_read_guest_end_to_end() {
     .bytes;
 
     assert_journal_matches_vector(&journal, &vector).expect("journal must match the vector");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn blobgit_read_guest_end_to_end() {
+    run_for_chain_spec(&STEEL_TEST_PRAGUE_CHAIN_SPEC, PORT).await;
+}
+
+/// The same read against the Base Mainnet chain spec (OP-stack fork ladder projected onto
+/// Ethereum specs): the guest must resolve chain id 8453, run the view calls, and commit the
+/// Base configID.
+#[tokio::test(flavor = "multi_thread")]
+async fn blobgit_read_guest_on_base_spec() {
+    run_for_chain_spec(&BASE_MAINNET_CHAIN_SPEC, PORT + 1).await;
 }

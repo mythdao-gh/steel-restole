@@ -72,6 +72,22 @@ contract SteelTest is Test {
         assertFalse(verifier.validateCommitment(c), "V0 wrong block hash should be invalid");
     }
 
+    /// Base is an OP-stack chain; its configID is steel-core's projected Ethereum-ladder
+    /// ChainSpec digest (`BASE_MAINNET_CHAIN_SPEC` / `BASE_SEPOLIA_CHAIN_SPEC`), and must
+    /// match the Rust side's pinned digest tests.
+    function test_ChainSpec_BaseConfigIDs() public pure {
+        assertEq(
+            ChainSpec.configID(8453),
+            bytes32(0xacdf350bc334c2f181935d5561c237f00848417fc173cd0cc51a3457b9ce0408),
+            "Base mainnet configID"
+        );
+        assertEq(
+            ChainSpec.configID(84532),
+            bytes32(0x202282dfd194679c471f446981a01db38ef93a967c19cfc1596f92a45ac1de69),
+            "Base Sepolia configID"
+        );
+    }
+
     function test_ValidateCommitment_WrongConfigID() public {
         vm.roll(block.number + 10);
         uint256 targetBlockNumber = block.number - 5;

@@ -247,6 +247,8 @@ pub struct BlobGitVector {
     pub block_number: u64,
     /// The block hash of [`Self::block_number`].
     pub block_hash: B256,
+    /// The chain spec the vector was pinned against.
+    pub chain_id: u64,
 }
 
 /// Deploys the pinned `BlobGit` and seeds the vector's state, returning the pinned read target.
@@ -344,17 +346,24 @@ pub async fn seed_blobgit<P: Provider<alloy::network::Ethereum>>(
         blob_hashes: hashes,
         block_number,
         block_hash,
+        chain_id,
     })
 }
 
 impl BlobGitVector {
+    /// The chain spec the vector was pinned against.
+    pub fn chain_spec(&self) -> &'static steel_core::ethereum::EthChainSpec {
+        steel_core::ethereum::EthChainSpec::from_chain_id(self.chain_id)
+            .expect("vector has an unknown chain id")
+    }
+
     /// The `Steel.sol` commitment for the vector's pinned block (version 0, block commitment).
     pub fn commitment(&self) -> steel_core::Commitment {
         steel_core::Commitment::new(
             0,
             self.block_number,
             self.block_hash,
-            steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC.digest(),
+            self.chain_spec().digest(),
         )
     }
 
@@ -410,7 +419,7 @@ pub fn assert_journal_matches_vector(journal: &[u8], v: &BlobGitVector) -> anyho
         "commitment block number"
     );
     anyhow::ensure!(
-        commitment.configID == steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC.digest(),
+        commitment.configID == v.chain_spec().digest(),
         "commitment configID"
     );
     anyhow::ensure!(repo == v.repo_id, "repoId in tail");

@@ -69,8 +69,7 @@ async fn blobgit_read_guest_end_to_end() {
         scope.spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let result = rt.block_on(async move {
-                let oracle_provider =
-                    ProviderBuilder::new().connect_http(rpc_url.parse().unwrap());
+                let oracle_provider = ProviderBuilder::new().connect_http(rpc_url.parse().unwrap());
                 let processor = EthOracleProcessor::new(oracle_provider, chain_spec);
                 let mut dispatcher = QueryDispatcher::new(RunMode::RiscVRun);
                 dispatcher.add_external_processor(processor);

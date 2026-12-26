@@ -160,6 +160,8 @@ library ChainSpec {
     uint256 internal constant ETHEREUM_HOODI_CHAIN_ID = 560048;
     uint256 internal constant STEEL_TEST_OSAKA_CHAIN_ID = 5733100019;
     uint256 internal constant STEEL_TEST_PRAGUE_CHAIN_ID = 5733100018;
+    uint256 internal constant BASE_MAINNET_CHAIN_ID = 8453;
+    uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84532;
 
     /// @dev Error selector: 0x45b21e77
     error UnknownChainId(uint256 chainID);
@@ -184,6 +186,14 @@ library ChainSpec {
         }
         if (chainID == STEEL_TEST_PRAGUE_CHAIN_ID) {
             return hex"33e32d9590cd4b168773ca27de65d535f2e744274b1437acb712dd4264f2eb87";
+        }
+        // Base is an OP-stack chain: its spec digest is steel-core's projected
+        // Ethereum-ladder ChainSpec (`BASE_MAINNET_CHAIN_SPEC` / `BASE_SEPOLIA_CHAIN_SPEC`).
+        if (chainID == BASE_MAINNET_CHAIN_ID) {
+            return hex"acdf350bc334c2f181935d5561c237f00848417fc173cd0cc51a3457b9ce0408";
+        }
+        if (chainID == BASE_SEPOLIA_CHAIN_ID) {
+            return hex"202282dfd194679c471f446981a01db38ef93a967c19cfc1596f92a45ac1de69";
         }
         revert UnknownChainId(chainID);
     }

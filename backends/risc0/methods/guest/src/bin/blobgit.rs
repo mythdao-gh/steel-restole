@@ -36,14 +36,11 @@ use steel_guest_test::{BlobGitRead, BlobGitReadRequest};
 
 fn main() {
     let request: BlobGitReadRequest = risc0_zkvm::guest::env::read();
-    let chain_spec = request
-        .chain_spec()
-        .expect("unknown chain id")
-        .clone();
+    let chain_spec = request.chain_spec().expect("unknown chain id").clone();
 
     // phase 1: recording. Every state access is served by the host as a raw value.
-    let mut oracle_env = steel_risc0_core::init(chain_spec, OracleBlockId::Latest)
-        .expect("oracle init failed");
+    let mut oracle_env =
+        steel_risc0_core::init(chain_spec, OracleBlockId::Latest).expect("oracle init failed");
     let repo_id = U256::from_be_bytes(request.repo_id);
     let recorded = BlobGitRead::read(
         &mut oracle_env,

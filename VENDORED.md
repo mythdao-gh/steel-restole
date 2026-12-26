@@ -18,6 +18,21 @@
   (unpublished under this name; upstream ≥ 2.3.0 was never published to crates.io).
 - Doc-comment crate references renamed accordingly; `README.md` replaced.
 - Upstream `crates/op-steel` is intentionally not vendored yet (follow-up).
+- **Base (OP-stack) chain specs.** `BASE_MAINNET_CHAIN_SPEC` (8453) and
+  `BASE_SEPOLIA_CHAIN_SPEC` (84532) are added as *projections* of upstream
+  `risc0-op-steel`'s OP fork ladder onto the Ethereum `SpecId` ladder, using the
+  same `OpSpecId::into_eth_spec()` mapping at the same timestamps
+  (Bedrock→Merge, Canyon 1_704_992_401→Shanghai, Ecotone 1_710_374_401→Cancun,
+  Isthmus 1_746_806_401→Prague, Azul 1_779_386_400→Osaka), with matching
+  `has_eip4788`/`has_eip2935` flags. Their `configID`s are this crate's own
+  spec digests (`0xacdf350b…0408` mainnet, `0x202282df…de69` Sepolia), pinned in
+  `crates/steel-core/src/ethereum.rs` and in `contracts/src/Steel.sol`'s
+  `ChainSpec.configID` — they differ from upstream `risc0-op-steel`'s
+  `BASE_MAINNET_CHAIN_SPEC.digest()`. Known OP-stack gaps this projection does
+  not model: Base's RIP-7212 `P256VERIFY` (0x100) is active from Fjord, but the
+  Ethereum ladder only enables it at Osaka; full OP-stack support means
+  vendoring `risc0-op-steel` (`OpSpecId`/`OpEvmFactory`/`OpBlockHeader`) and
+  making the state oracle generic over `EvmFactory`.
 
 Dependency versions in the workspace `Cargo.toml` track the upstream workspace at
 the pinned commit (alloy 2.0 / revm 38 / alloy-trie 0.8 / lighthouse-types

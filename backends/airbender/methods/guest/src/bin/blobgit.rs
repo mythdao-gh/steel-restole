@@ -40,8 +40,13 @@ fn main() -> [u32; 8] {
     let mut oracle_env =
         steel_airbender_core::init(chain_spec, OracleBlockId::Latest).expect("oracle init failed");
     let repo_id = U256::from_be_bytes(request.repo_id);
-    let recorded = BlobGitRead::read(&mut oracle_env, request.contract, repo_id, &request.ref_names)
-        .expect("recording pass failed");
+    let recorded = BlobGitRead::read(
+        &mut oracle_env,
+        request.contract,
+        repo_id,
+        &request.ref_names,
+    )
+    .expect("recording pass failed");
 
     // phase 2: validation. The host now hands over the proofs for exactly the served accesses.
     let mut env = oracle_env.finalize().expect("finalize failed");

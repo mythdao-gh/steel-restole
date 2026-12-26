@@ -38,10 +38,18 @@ PLAN.md                 the working plan and its phase history
 | Oracle flow (state oracle, no preflight) | ✅ block (V0) | ✅ block (V0) | ✅ block (V0) |
 | Conformance: block + beacon + history inputs | ✅ | ✅ (release) | ✅ |
 | Consensus (V2) | ✗ (unsupported in Steel.sol) | ✗ | ✗ |
+| Base (8453) / Base Sepolia (84532) chain spec | ✅ projected OP ladder | ✅ | ✅ |
 
 The state oracle protocol v1 commits **block (V0)** commitments; the conformance harness
 exercises all three input kinds (block V0, beacon V1, beacon history V1) through the direct
 `EthEvmInput::into_env` path on every backend.
+
+**Base** is an OP-stack chain; `BASE_MAINNET_CHAIN_SPEC`/`BASE_SEPOLIA_CHAIN_SPEC`
+are upstream `risc0-op-steel`'s OP fork ladder projected onto the Ethereum spec
+ladder (same timestamps via `OpSpecId::into_eth_spec()`), so the state oracle and
+guest work on Base unchanged. The projection does not model OP precompile diffs
+(Base's RIP-7212 `P256VERIFY` from Fjord vs. Osaka on the Ethereum ladder) and
+uses this crate's own configID digests. See `VENDORED.md`.
 
 Ziren and Airbender guests currently hash in pure Rust: the oracle/commitment paths are
 complete and verified, but a VM precompile (Ziren `keccak_sponge` / Airbender

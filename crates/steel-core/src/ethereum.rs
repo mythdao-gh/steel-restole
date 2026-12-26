@@ -139,6 +139,73 @@ define_chain_specs! {
         chain_id: 5733100019,
         forks: [(SpecId::OSAKA, ForkCondition::Block(0))],
     }
+    /// The Base Mainnet [ChainSpec] (OP-stack).
+    ///
+    /// Base is an Optimism-stack chain: its fork ladder is OP's (Bedrock … Jovian, then
+    /// "Azul" = the Karst-equivalent Osaka-EVM fork). The vendored `steel-core` only carries
+    /// the Ethereum [`SpecId`] ladder, so this spec is upstream `risc0-op-steel`'s OP ladder
+    /// **projected onto Ethereum `SpecId`s** via `OpSpecId::into_eth_spec()` at the same
+    /// timestamps:
+    ///
+    /// | Base fork | timestamp | Ethereum spec |
+    /// | --- | --- | --- |
+    /// | Bedrock (genesis) | block 0 | Merge |
+    /// | Canyon | 1_704_992_401 | Shanghai |
+    /// | Ecotone | 1_710_374_401 | Cancun (EIP-4844, EIP-4788) |
+    /// | Isthmus | 1_746_806_401 | Prague (EIP-2935) |
+    /// | Azul | 1_779_386_400 | Osaka |
+    ///
+    /// The EIP flags agree with upstream's `OpSpecId`: `has_eip4788` from Ecotone and
+    /// `has_eip2935` from Isthmus.
+    ///
+    /// **Caveats (OP-stack differences this projection does not model):**
+    /// - The `configID` (chain-spec digest) is *this* spec's digest and therefore differs from
+    ///   upstream `risc0-op-steel`'s `BASE_MAINNET_CHAIN_SPEC.digest()`; on-chain verification
+    ///   must use the value pinned by this crate's tests (see `contracts/src/Steel.sol`).
+    /// - OP's precompile set is not Ethereum's: Base has RIP-7212 `P256VERIFY` (0x100) from
+    ///   Fjord (inside the Cancun window), whereas the Ethereum ladder only enables it at
+    ///   Osaka. A view call that touches 0x100 before Azul would diverge.
+    /// - OP-only transaction semantics (deposit txs, L1 data fee) are irrelevant to the
+    ///   `eth_call`-style view calls Steel executes.
+    ///
+    /// Full OP-stack support is a follow-up: vendor upstream `risc0-op-steel`
+    /// (`OpSpecId`/`OpEvmFactory`/`OpBlockHeader`/`OpEvmInput`) and make the state oracle
+    /// generic over the [`EvmFactory`].
+    BASE_MAINNET_CHAIN_SPEC {
+        chain_id: 8453,
+        forks: [
+            // Bedrock (launch)
+            (SpecId::MERGE, ForkCondition::Block(0)),
+            // Canyon -> Shanghai
+            (SpecId::SHANGHAI, ForkCondition::Timestamp(1_704_992_401)),
+            // Ecotone -> Cancun (EIP-4844 + EIP-4788)
+            (SpecId::CANCUN, ForkCondition::Timestamp(1_710_374_401)),
+            // Isthmus -> Prague (EIP-2935)
+            (SpecId::PRAGUE, ForkCondition::Timestamp(1_746_806_401)),
+            // Azul -> Osaka (Base's Karst-equivalent fork)
+            (SpecId::OSAKA, ForkCondition::Timestamp(1_779_386_400)),
+        ],
+    }
+    /// The Base Sepolia [ChainSpec] (OP-stack; see [`BASE_MAINNET_CHAIN_SPEC`]).
+    ///
+    /// Same projection as Base Mainnet, at Base Sepolia's OP-fork timestamps:
+    /// Ecotone 1_708_534_800 → Cancun, Isthmus 1_744_905_600 → Prague,
+    /// Azul 1_776_708_000 → Osaka.
+    BASE_SEPOLIA_CHAIN_SPEC {
+        chain_id: 84532,
+        forks: [
+            // Bedrock (launch)
+            (SpecId::MERGE, ForkCondition::Block(0)),
+            // Canyon -> Shanghai
+            (SpecId::SHANGHAI, ForkCondition::Timestamp(1_699_981_200)),
+            // Ecotone -> Cancun
+            (SpecId::CANCUN, ForkCondition::Timestamp(1_708_534_800)),
+            // Isthmus -> Prague
+            (SpecId::PRAGUE, ForkCondition::Timestamp(1_744_905_600)),
+            // Azul -> Osaka
+            (SpecId::OSAKA, ForkCondition::Timestamp(1_776_708_000)),
+        ],
+    }
 }
 
 /// [EvmFactory] for Ethereum.
@@ -370,5 +437,46 @@ mod tests {
                 b256!("0x2a80c688d324f578513161dda9e9a5773c0ee052f50304a94339e966da28b2ad")
             );
         }
+
+        // Base is an OP-stack chain projected onto the Ethereum spec ladder (see
+        // BASE_MAINNET_CHAIN_SPEC). These digests are what on-chain verification pins.
+        #[test]
+        fn base_mainnet() {
+            assert_eq!(
+                BASE_MAINNET_CHAIN_SPEC.digest(),
+                b256!("0xacdf350bc334c2f181935d5561c237f00848417fc173cd0cc51a3457b9ce0408")
+            );
+        }
+
+        #[test]
+        fn base_sepolia() {
+            assert_eq!(
+                BASE_SEPOLIA_CHAIN_SPEC.digest(),
+                b256!("0x202282dfd194679c471f446981a01db38ef93a967c19cfc1596f92a45ac1de69")
+            );
+        }
+    }
+
+    #[test]
+    fn from_chain_id_base() {
+        assert_eq!(
+            EthChainSpec::from_chain_id(8453),
+            Some(&*BASE_MAINNET_CHAIN_SPEC)
+        );
+        assert_eq!(
+            EthChainSpec::from_chain_id(84532),
+            Some(&*BASE_SEPOLIA_CHAIN_SPEC)
+        );
+        // Base fork projection: Cancun at Ecotone, Prague at Isthmus, Osaka at Azul
+        let spec = &*BASE_MAINNET_CHAIN_SPEC;
+        assert_eq!(
+            *spec.active_fork(1, 1_710_374_400).unwrap(),
+            SpecId::SHANGHAI
+        );
+        assert_eq!(*spec.active_fork(1, 1_710_374_401).unwrap(), SpecId::CANCUN);
+        assert_eq!(*spec.active_fork(1, 1_746_806_400).unwrap(), SpecId::CANCUN);
+        assert_eq!(*spec.active_fork(1, 1_746_806_401).unwrap(), SpecId::PRAGUE);
+        assert_eq!(*spec.active_fork(1, 1_779_386_399).unwrap(), SpecId::PRAGUE);
+        assert_eq!(*spec.active_fork(1, 1_779_386_400).unwrap(), SpecId::OSAKA);
     }
 }
