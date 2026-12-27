@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use steel_airbender_host::EthOracleProcessor;
 use steel_conformance::blobgit::seed_blobgit;
 use steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC;
-use steel_guest_test::BlobGitReadRequest;
+use steel_blobgit::BlobGitReadRequest;
 
 /// The packaged guest artifacts produced by `build.rs`.
 fn dist_dir() -> PathBuf {

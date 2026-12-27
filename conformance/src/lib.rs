@@ -20,6 +20,7 @@
 //! the production CBOR default is checked separately for codec swap-ability.
 
 pub mod blobgit;
+pub mod callproof;
 
 use alloy_primitives::U256;
 use steel_core::{

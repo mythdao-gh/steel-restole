@@ -530,6 +530,54 @@ impl<R: Debug> CallError<R> {
     }
 }
 
+/// The outcome of a raw EVM call executed with an explicit gas limit.
+///
+/// Unlike [`CallBuilder::try_call`], which decodes the return value and treats a revert as an
+/// error, this reports the EVM's outcome directly: whether the call succeeded, the gas it used,
+/// and its return (or revert) data. A halt (e.g. out-of-gas) is reported as `success == false`
+/// with empty data and the full gas limit consumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallOutcome {
+    /// Whether the call succeeded (`false` for a revert or a halt).
+    pub success: bool,
+    /// The gas used by the call.
+    pub gas_used: u64,
+    /// The return data (revert data when `success` is `false`; empty for a halt).
+    pub return_data: Bytes,
+}
+
+/// Executes a transaction and maps its result to a [`CallOutcome`], without ABI decoding and
+/// without treating an EVM-level revert/halt as a Rust error.
+pub(crate) fn transact_outcome<DB, F>(
+    tx: F::Tx,
+    evm: &mut F::Evm<DB>,
+) -> Result<CallOutcome, CallError<F::HaltReason>>
+where
+    DB: alloy_evm::Database,
+    F: EvmFactory,
+{
+    let ResultAndState { result, .. } = evm
+        .transact_raw(tx)
+        .map_err(|err| CallError::EvmError(err.into()))?;
+    Ok(match result {
+        ExecutionResult::Success { gas, output, .. } => CallOutcome {
+            success: true,
+            gas_used: gas.tx_gas_used(),
+            return_data: output.into_data(),
+        },
+        ExecutionResult::Revert { gas, output, .. } => CallOutcome {
+            success: false,
+            gas_used: gas.tx_gas_used(),
+            return_data: output,
+        },
+        ExecutionResult::Halt { gas, .. } => CallOutcome {
+            success: false,
+            gas_used: gas.tx_gas_used(),
+            return_data: Bytes::new(),
+        },
+    })
+}
+
 /// Executes a transaction corresponding to the provided [SolCall] using the provided EVM instance.
 fn call<DB, F, S>(tx: F::Tx, evm: &mut F::Evm<DB>) -> Result<S::Return, CallError<F::HaltReason>>
 where

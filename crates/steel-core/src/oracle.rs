@@ -33,7 +33,7 @@
 //! v1 supports Ethereum mainnet-style chains and block-hash commitments only.
 
 use crate::{
-    CallError, Commitment, CommitmentVersion, Contract, EvmBlockHeader, EvmFactory,
+    CallError, CallOutcome, Commitment, CommitmentVersion, Contract, EvmBlockHeader, EvmFactory,
     ethereum::{EthBlockHeader, EthCallError, EthChainSpec, EthEvmFactory, EthEvmInput},
     state::{StateDb, WrapStateDb},
 };
@@ -434,6 +434,19 @@ impl<T: OracleTransport, C: OracleCodec> EthOracleEnv<T, C> {
 pub trait SteelGuestEnv {
     /// Executes a [SolCall] against the environment, mirroring `Contract::call_builder().call()`.
     fn call<S: SolCall>(&mut self, address: Address, call: &S) -> Result<S::Return, EthCallError>;
+    /// Executes a **raw** call (`data` → target `address`) with an explicit `gas_limit`, and
+    /// reports the EVM's outcome instead of decoding a return type.
+    ///
+    /// The gas limit is honoured verbatim: this is `eth_call` semantics, not a real transaction,
+    /// so a guest may give the call far more gas than any Ethereum transaction could carry (the
+    /// Osaka EIP-7825 per-transaction cap is lifted for these calls). Use this when the call has
+    /// no Solidity ABI at hand, or when a failure (revert / halt) is itself the thing to prove.
+    fn call_raw(
+        &mut self,
+        address: Address,
+        data: Bytes,
+        gas_limit: u64,
+    ) -> Result<CallOutcome, EthCallError>;
     /// Returns all logs matching the [Filter] at the commitment block.
     fn logs(&mut self, filter: Filter) -> Result<Vec<Log>, OracleError>;
 }
@@ -469,6 +482,27 @@ impl<T: OracleTransport, C: OracleCodec> SteelGuestEnv for EthOracleEnv<T, C> {
         S::abi_decode_returns(output.data()).map_err(CallError::AbiError)
     }
 
+    fn call_raw(
+        &mut self,
+        address: Address,
+        data: Bytes,
+        gas_limit: u64,
+    ) -> Result<CallOutcome, EthCallError> {
+        let mut tx = EthEvmFactory::new_tx(address, data);
+        tx.gas_limit = gas_limit;
+        let spec_id = *self
+            .chain_spec
+            .active_fork(self.header.number(), self.header.timestamp())
+            .expect("chain spec must cover the commitment block");
+        let mut evm = EthEvmFactory::create_evm(
+            WrapOracleDb::new(&mut self.db, &self.header),
+            self.chain_spec.chain_id,
+            spec_id,
+            self.header.inner(),
+        );
+        crate::contract::transact_outcome::<_, EthEvmFactory>(tx, &mut evm)
+    }
+
     fn logs(&mut self, filter: Filter) -> Result<Vec<Log>, OracleError> {
         crate::EvmDatabase::logs(&mut self.db, filter)
     }
@@ -477,6 +511,23 @@ impl<T: OracleTransport, C: OracleCodec> SteelGuestEnv for EthOracleEnv<T, C> {
 impl SteelGuestEnv for EthEvmEnv<StateDb, Commitment> {
     fn call<S: SolCall>(&mut self, address: Address, call: &S) -> Result<S::Return, EthCallError> {
         Contract::new(address, &*self).call_builder(call).try_call()
+    }
+
+    fn call_raw(
+        &mut self,
+        address: Address,
+        data: Bytes,
+        gas_limit: u64,
+    ) -> Result<CallOutcome, EthCallError> {
+        let mut tx = EthEvmFactory::new_tx(address, data);
+        tx.gas_limit = gas_limit;
+        let mut evm = EthEvmFactory::create_evm(
+            WrapStateDb::new(self.db(), &self.header),
+            self.chain_id,
+            self.spec_id,
+            self.header.inner(),
+        );
+        crate::contract::transact_outcome::<_, EthEvmFactory>(tx, &mut evm)
     }
 
     fn logs(&mut self, filter: Filter) -> Result<Vec<Log>, OracleError> {

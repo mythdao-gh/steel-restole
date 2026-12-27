@@ -244,6 +244,11 @@ impl EvmFactory for EthEvmFactory {
         cfg_env.disable_nonce_check = true;
         cfg_env.disable_balance_check = true;
         cfg_env.disable_block_gas_limit = true;
+        // `eth_call` semantics: the transaction is not a real Ethereum transaction, so the
+        // Osaka EIP-7825 per-transaction gas cap (16,777,216) does not apply. A view call in a
+        // Steel guest may intentionally be given far more gas than a real transaction could
+        // carry (e.g. a batch that verifies expensive signatures or nested proofs).
+        cfg_env.tx_gas_limit_cap = Some(u64::MAX);
         // Disabled because eth_call is sometimes used with eoa senders
         cfg_env.disable_eip3607 = true;
         // The basefee should be ignored for eth_call

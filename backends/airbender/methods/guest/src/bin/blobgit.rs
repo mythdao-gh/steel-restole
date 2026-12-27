@@ -29,7 +29,7 @@
 
 use alloy_primitives::U256;
 use steel_core::oracle::OracleBlockId;
-use steel_guest_test::{BlobGitRead, BlobGitReadRequest};
+use steel_blobgit::{BlobGitRead, BlobGitReadRequest};
 
 #[airbender::main]
 fn main() -> [u32; 8] {

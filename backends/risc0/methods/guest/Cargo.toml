@@ -12,6 +12,8 @@ publish = false
 steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard", "codec-cbor"] }
 steel-risc0-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
+steel-blobgit = { path = "../../../../crates/steel-blobgit" }
+steel-callproof = { path = "../../../../crates/steel-callproof" }
 risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std"] }
 # tiny-keccak backend routes all alloy keccak through the patched crate (risc0 precompile)
 alloy-primitives = { version = "1.5", features = ["tiny-keccak"] }

@@ -32,7 +32,7 @@
 
 use alloy_primitives::U256;
 use steel_core::oracle::OracleBlockId;
-use steel_guest_test::{BlobGitRead, BlobGitReadRequest};
+use steel_blobgit::{BlobGitRead, BlobGitReadRequest};
 
 fn main() {
     let request: BlobGitReadRequest = risc0_zkvm::guest::env::read();

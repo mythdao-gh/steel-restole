@@ -14,6 +14,8 @@ risc0-build = { version = "3.0.6", default-features = false }
 
 [dependencies]
 steel-guest-test = { path = "../../../crates/steel-guest-test" }
+steel-blobgit = { path = "../../../crates/steel-blobgit" }
+steel-callproof = { path = "../../../crates/steel-callproof" }
 
 [dev-dependencies]
 steel-core = { workspace = true, features = ["host"] }

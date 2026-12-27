@@ -1,0 +1,17 @@
+[package]
+name = "steel-callproof"
+description = "Guest app for the call-proof utility: prove a set of EVM calls and their returns at a committed block."
+version = "0.0.1"
+edition = { workspace = true }
+license = { workspace = true }
+
+[dependencies]
+steel-core = { workspace = true }
+alloy-primitives = { workspace = true, features = ["serde"] }
+alloy-sol-types = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+steel-core = { workspace = true, features = ["host"] }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials", "node-bindings"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

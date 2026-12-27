@@ -29,7 +29,7 @@ extern crate alloc;
 
 use alloy_primitives::U256;
 use steel_core::oracle::OracleBlockId;
-use steel_guest_test::{BlobGitRead, BlobGitReadRequest};
+use steel_blobgit::{BlobGitRead, BlobGitReadRequest};
 
 pub fn main() {
     let request: BlobGitReadRequest = zkm_zkvm::io::read();

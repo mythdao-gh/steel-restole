@@ -19,9 +19,9 @@
 use alloy::providers::{ProviderBuilder, WalletProvider};
 use risc0_guest_methods::BLOBGIT_ELF;
 use risc0_zkvm::{ExecutorEnv, default_executor};
+use steel_blobgit::BlobGitReadRequest;
 use steel_conformance::blobgit::{assert_journal_matches_vector, seed_blobgit};
 use steel_core::ethereum::{BASE_MAINNET_CHAIN_SPEC, STEEL_TEST_PRAGUE_CHAIN_SPEC};
-use steel_guest_test::BlobGitReadRequest;
 use steel_risc0_host::EthOracleRisc0;
 
 const PORT: u16 = 18546;

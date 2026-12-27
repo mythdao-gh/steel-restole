@@ -22,7 +22,7 @@
 use alloy::providers::{ProviderBuilder, WalletProvider};
 use steel_conformance::blobgit::{assert_journal_matches_vector, seed_blobgit};
 use steel_core::ethereum::STEEL_TEST_PRAGUE_CHAIN_SPEC;
-use steel_guest_test::BlobGitReadRequest;
+use steel_blobgit::BlobGitReadRequest;
 use steel_ziren_host::EthOracleZiren;
 use zkm_sdk::{ProverClient, ZKMStdin, include_elf};
 
