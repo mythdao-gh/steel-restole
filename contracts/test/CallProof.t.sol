@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 
 import {CallProof} from "../src/CallProof.sol";
-import {CallProofVerifier, ICallProofReceiptValidator} from "../src/CallProof.sol";
+import {CallProofVerifier, CallProofDirect, CallQuery, ICallProof, ICallProofReceiptValidator} from "../src/CallProof.sol";
 import {ChainSpec, Steel} from "../src/Steel.sol";
 
 contract StubReceipts is ICallProofReceiptValidator {
@@ -454,4 +454,118 @@ contract CallProofTest is Test {
             journal, hex"", target, 0, whole, keccak256(abi.encodePacked(MAGIC))
         );
     }
+
+    /// --- non-ZK direct path ---------------------------------------------------------------
+
+    /// Etch a runtime onto a fresh address (`vm.etch`) and return it.
+    function _etched(string memory hexRuntime) internal returns (address a) {
+        a = address(uint160(uint256(keccak256(bytes(hexRuntime))) | 0x1000));
+        vm.etch(a, vm.parseBytes(hexRuntime));
+    }
+
+    function _deployDirectTargets() internal returns (address ping, address echo) {
+        ping = _etched("0x602a60005260206000f3");
+        echo = _etched("0x60003560005260206000f3");
+    }
+
+    function test_direct_returnsExpectedValue() public {
+        (address ping,) = _deployDirectTargets();
+        CallProofDirect direct = new CallProofDirect();
+        CallQuery memory q = CallQuery({target: ping, data: hex"", gasLimit: 100_000});
+        uint64 used = direct.requireQueryReturnRaw(q, abi.encode(uint256(42)), "");
+        assertGt(used, 0, "direct call must report gas used");
+    }
+
+    function test_direct_rejectsWrongReturn() public {
+        (address ping,) = _deployDirectTargets();
+        CallProofDirect direct = new CallProofDirect();
+        CallQuery memory q = CallQuery({target: ping, data: hex"", gasLimit: 100_000});
+        vm.expectRevert();
+        direct.requireQueryReturnRaw(q, abi.encode(uint256(43)), "");
+    }
+
+    function test_direct_rejectsFailedCall() public {
+        CallProofDirect direct = new CallProofDirect();
+        // reverting target: PUSH1 0 PUSH1 0 REVERT
+        address reverts = _etched("0x60006000fd");
+        CallQuery memory q = CallQuery({target: reverts, data: hex"", gasLimit: 100_000});
+        vm.expectRevert();
+        direct.requireQueryReturnRaw(q, hex"", "");
+    }
+
+    function test_direct_isNotStateMutating() public {
+        // a target that SSTOREs: under STATICCALL it fails
+        (address ping,) = _deployDirectTargets();
+        // SSTORE runtime: PUSH1 1 PUSH1 0 SSTORE  (selector-less; will be static-called)
+        address stores = _etched("0x6001600055");
+        CallProofDirect direct = new CallProofDirect();
+        CallQuery memory q = CallQuery({target: stores, data: hex"", gasLimit: 100_000});
+        vm.expectRevert();
+        direct.requireQueryReturnRaw(q, hex"", "");
+        // and the ping target still works
+        CallQuery memory q2 = CallQuery({target: ping, data: hex"", gasLimit: 100_000});
+        direct.requireQueryReturnRaw(q2, abi.encode(uint256(42)), "");
+    }
+
+    function test_direct_encodesArgumentThroughCalldata() public {
+        (, address echo) = _deployDirectTargets();
+        CallProofDirect direct = new CallProofDirect();
+        bytes32 arg = bytes32(uint256(0x1234));
+        CallQuery memory q = CallQuery({target: echo, data: abi.encode(arg), gasLimit: 100_000});
+        direct.requireQueryReturnRaw(q, abi.encode(arg), "");
+    }
+
+    /// The seam: a consumer written against `ICallProof` works with the direct implementation.
+    function test_direct_satisfiesSeam() public {
+        (address ping,) = _deployDirectTargets();
+        ICallProof seam = ICallProof(address(new CallProofDirect()));
+        CallQuery memory q = CallQuery({target: ping, data: hex"", gasLimit: 100_000});
+        uint64 used = seam.requireQueryReturnRaw(q, abi.encode(uint256(42)), "");
+        assertGt(used, 0);
+    }
+
+    function test_direct_rejectsUnexpectedProof() public {
+        (address ping,) = _deployDirectTargets();
+        CallProofDirect direct = new CallProofDirect();
+        CallQuery memory q = CallQuery({target: ping, data: hex"", gasLimit: 100_000});
+        vm.expectRevert();
+        direct.requireQueryReturnRaw(q, abi.encode(uint256(42)), hex"deadbeef");
+    }
+
+
+    /// The zkVM verifier satisfies the same `ICallProof` seam, with
+    /// `proof = abi.encode(journal, seal)`.
+    function test_zkvmVerifier_satisfiesSeam() public {
+        address target = _etched("0x602a60005260206000f3");
+        // a call with EMPTY calldata, one shown segment of length 0? empty calldata has no
+        // segments; use one hidden-free approach: a 4-byte calldata with one shown segment.
+        bytes memory data = hex"deadbeef";
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(data), data: data});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(data),
+            callDataLength: 4,
+            gasLimit: 100_000,
+            gasUsed: 21_000,
+            success: true,
+            returnData: hex"deadbeef",
+            segments: segs
+        });
+        bytes memory journal = _journal(calls);
+        receipts.setAllow(bytes32(uint256(1)), true);
+        ICallProof seam = ICallProof(address(verifier));
+        CallQuery memory q = CallQuery({target: target, data: data, gasLimit: 100_000});
+        uint64 used = seam.requireQueryReturnRaw(q, hex"deadbeef", abi.encode(journal, hex""));
+        assertEq(used, 21_000);
+    }
+
+    function test_zkvmVerifier_rejectsEmptyProof() public {
+        ICallProof seam = ICallProof(address(verifier));
+        CallQuery memory q = CallQuery({target: address(1), data: hex"", gasLimit: 1});
+        vm.expectRevert();
+        seam.requireQueryReturnRaw(q, hex"", hex"");
+    }
+
 }

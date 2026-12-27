@@ -266,11 +266,119 @@ interface ICallProofReceiptValidator {
         returns (bool);
 }
 
+/// @notice One call a consumer asks a call-proof seam about: who to call, with what data, and the
+///         gas limit the call (or proof) is allowed to use.
+struct CallQuery {
+    address target;
+    bytes data;
+    uint64 gasLimit;
+}
+
+/// @notice The call-proof seam: "`q` was called and returned `returnData`". Two implementations:
+///         [`CallProofVerifier`] (zkVM proof + Steel commitment, arbitrary gas, pinned block) and
+///         [`CallProofDirect`] (a real EVM view call -- non-ZK, current block, caller's gas).
+///         A consumer can swap one for the other without changing its own code.
+interface ICallProof {
+    /// @param q              the call the consumer cares about
+    /// @param expectedReturn the expected return bytes (compared by keccak256)
+    /// @param proof          opaque proof bytes; empty for the direct (non-ZK) implementation,
+    ///                       `abi.encode(journal, seal)` for the zkVM one
+    /// @return gasUsed       the gas the call used (informational)
+    function requireQueryReturnRaw(
+        CallQuery calldata q,
+        bytes calldata expectedReturn,
+        bytes calldata proof
+    ) external view returns (uint64 gasUsed);
+
+    /// @notice "`q` was called and SUCCEEDED", whatever it returned. For calls whose return value
+    ///         is not known ahead of time (e.g. blohard's `Board.checkReply`, which returns the
+    ///         gate that admitted the reply).
+    function requireQuerySuccess(CallQuery calldata q, bytes calldata proof)
+        external
+        view
+        returns (uint64 gasUsed);
+}
+
+/// @title CallProofDirect -- the **non-ZK** implementation of the call-proof seam.
+/// @notice Proves `call(target, data, gasLimit) -> success/returnData` by making the call
+///         directly: an actual `staticcall` inside the EVM, at the current block, bounded by the
+///         caller's own gas. No zkVM, no commitment, no receipt -- the call *is* the proof.
+/// @dev This is the cheap, always-available mode. The zkVM path ([`CallProofVerifier`]) exists
+///      for the two things this cannot do: run a call with more gas than the caller's transaction
+///      has, and pin the answer to an older block. `staticcall` is the honest primitive for the
+///      utility's contract (view calls, no state carryover), so a state-mutating target simply
+///      fails and is reported as a failed outcome, exactly as a reverting view call would be.
+contract CallProofDirect is ICallProof {
+    error CallFailed(address target, bytes returnData);
+    error ReturnDataMismatch(address target, bytes32 expected, bytes32 actual);
+
+    /// @inheritdoc ICallProof
+    /// @dev Executes `q.target.staticcall{gas: q.gasLimit}(q.data)` and reverts unless it succeeded
+    ///      and its return data hashes to `keccak256(expectedReturn)`. Reverts (rather than
+    ///      returning a bool) so a consumer cannot forget to check the answer, matching
+    ///      [`CallProofVerifier.requireCallReturnRaw`].
+    function requireQueryReturnRaw(
+        CallQuery calldata q,
+        bytes calldata expectedReturn,
+        bytes calldata proof
+    ) external view returns (uint64 gasUsed) {
+        // the direct implementation needs no proof; refuse a non-empty one so a caller cannot
+        // accidentally think a proof was checked
+        if (proof.length != 0) revert UnexpectedProof();
+        return directReturn(q.target, q.data, q.gasLimit, expectedReturn);
+    }
+
+    error UnexpectedProof();
+
+    /// @inheritdoc ICallProof
+    /// @dev Direct staticcall: succeeds if the call succeeded, whatever it returned.
+    function requireQuerySuccess(CallQuery calldata q, bytes calldata proof)
+        external
+        view
+        returns (uint64 gasUsed)
+    {
+        if (proof.length != 0) revert UnexpectedProof();
+        uint256 before = gasleft();
+        (bool ok, bytes memory ret) = q.target.staticcall{gas: q.gasLimit}(q.data);
+        gasUsed = uint64(before - gasleft());
+        if (!ok) revert CallFailed(q.target, ret);
+    }
+
+    /// @notice The library-level direct call: `target.staticcall{gas: gasLimit}(data)`, reverting
+    ///         unless it succeeded and returned `expectedReturn` (compared by hash).
+    /// @return gasUsed gas consumed by the call (the `gasleft()` delta around `staticcall`).
+    function directReturn(address target, bytes memory data, uint64 gasLimit, bytes memory expectedReturn)
+        internal
+        view
+        returns (uint64 gasUsed)
+    {
+        uint256 before = gasleft();
+        (bool ok, bytes memory ret) = target.staticcall{gas: gasLimit}(data);
+        gasUsed = uint64(before - gasleft());
+        if (!ok) revert CallFailed(target, ret);
+        bytes32 actual = keccak256(ret);
+        bytes32 expected = keccak256(expectedReturn);
+        if (actual != expected) revert ReturnDataMismatch(target, expected, actual);
+    }
+
+    /// @notice The raw outcome of a direct call, for callers that want to branch on success rather
+    ///         than revert. No revert on failure or mismatch.
+    function directOutcome(address target, bytes memory data, uint64 gasLimit)
+        internal
+        view
+        returns (bool success, bytes memory returnData, uint64 gasUsed)
+    {
+        uint256 before = gasleft();
+        (success, returnData) = target.staticcall{gas: gasLimit}(data);
+        gasUsed = uint64(before - gasleft());
+    }
+}
+
 /// @title CallProofVerifier — check a call-proof journal and answer "did this call return that"
 ///        for a consumer contract.
 /// @notice Both checks are required, receipt first (see [`CallProof`]): the receipt authenticates
 ///         the journal bytes, the commitment authenticates the block.
-contract CallProofVerifier {
+contract CallProofVerifier is ICallProof {
     using CallProof for CallProof.Proof;
 
     error InvalidJournalProof(bytes32 imageId);
@@ -339,6 +447,70 @@ contract CallProofVerifier {
         CallProof.Proof memory p = verifiedJournal(journal, seal);
         return _requireCallReturn(p, target, keccak256(data), keccak256(expectedReturn));
     }
+
+    /// @inheritdoc ICallProof
+    /// @dev The zkVM implementation's `proof` is `abi.encode(bytes journal, bytes seal)`. It
+    ///      authenticates the journal (receipt first), decodes it, and then checks the query
+    ///      against the proven call results — the same checks as [`requireCallReturnRaw`], with
+    ///      the journal/seal travelling inside the opaque proof so a consumer can treat both
+    ///      implementations identically.
+    function requireQueryReturnRaw(
+        CallQuery calldata q,
+        bytes calldata expectedReturn,
+        bytes calldata proof
+    ) external view returns (uint64 gasUsed) {
+        (bytes calldata journal, bytes calldata seal) = _decodeProof(proof);
+        CallProof.Proof memory p = verifiedJournal(journal, seal);
+        return _requireCallReturn(p, q.target, keccak256(q.data), keccak256(expectedReturn));
+    }
+
+    /// @dev Split `abi.encode(journal, seal)` into its two calldata slices (no memory copy: the
+    ///      receipt validator and the commitment check both take calldata).
+    function _decodeProof(bytes calldata proof)
+        private
+        pure
+        returns (bytes calldata journal, bytes calldata seal)
+    {
+        if (proof.length == 0) revert EmptyProof();
+        // the ABI head is two offset words; slice each byte string in place
+        (uint256 jo, uint256 so) = abi.decode(proof[0:64], (uint256, uint256));
+        uint256 jl = _lengthAt(proof, jo);
+        journal = proof[jo + 32:jo + 32 + jl];
+        uint256 sl = _lengthAt(proof, so);
+        seal = proof[so + 32:so + 32 + sl];
+    }
+
+    /// @dev The length word of a `bytes` written at `offset` within `buf`.
+    function _lengthAt(bytes calldata buf, uint256 offset) private pure returns (uint256 len) {
+        len = abi.decode(buf[offset:offset + 32], (uint256));
+    }
+
+    /// @inheritdoc ICallProof
+    /// @dev The zkVM side: the journal must prove the query succeeded (any return value).
+    function requireQuerySuccess(CallQuery calldata q, bytes calldata proof)
+        external
+        view
+        returns (uint64 gasUsed)
+    {
+        (bytes calldata journal, bytes calldata seal) = _decodeProof(proof);
+        CallProof.Proof memory p = verifiedJournal(journal, seal);
+        return _requireCallSuccess(p, q.target, keccak256(q.data));
+    }
+
+    /// @dev Library-level "this call succeeded" check.
+    function _requireCallSuccess(CallProof.Proof memory p, address target, bytes32 callDataHash)
+        internal
+        pure
+        returns (uint64 gasUsed)
+    {
+        (bool found, uint256 index) = p.findCall(target, callDataHash);
+        if (!found) revert CallNotProven(target, callDataHash);
+        CallProof.CallResult memory c = p.calls[index];
+        if (!c.success) revert CallFailed(target, c.returnData);
+        return c.gasUsed;
+    }
+
+    error EmptyProof();
 
     /// @notice Does this journal prove that `target` was called with calldata whose segment
     ///         `segmentIndex` hashes to `segmentHash`, that the call succeeded, and that it
