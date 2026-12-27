@@ -86,6 +86,14 @@
 //! first, then the commitment authenticates the block. See `PORTING.md` §3 and `VENDORED.md`.
 //! The Solidity half of this utility is in `contracts/src/CallProof.sol`.
 
+pub mod extensions;
+
+pub use extensions::{
+    BlobEncoding, BlobPayload, BlobSource, CallTemplate, TemplateSlot, blob_content_hash,
+    blob_segment, check_versioned_hash, expand_all, expand_template, gzip_decompress,
+    versioned_hash, virtual_calldata,
+};
+
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::{SolValue, sol};
 use steel_core::SteelGuestEnv;
@@ -101,6 +109,8 @@ sol! {
         uint64 length;
         bytes32 hash;
         bytes data;
+        /// 0 = ordinary calldata, 1 = blob transported raw, 2 = blob transported gzip
+        uint8 kind;
     }
 
     /// One call outcome, mirrored in `contracts/src/CallProof.sol`.
@@ -152,6 +162,11 @@ pub struct CallRequest {
     /// by hash only (kept in-proof). Empty means "show nothing".
     #[serde(default)]
     pub reveal: Vec<SegmentSpan>,
+    /// An optional EIP-4844 blob whose bytes are spliced into the calldata (virtual calldata).
+    /// When present, the call is executed with `data || blob_bytes` and the blob's versioned hash
+    /// is committed on a journal segment.
+    #[serde(default)]
+    pub blob: Option<BlobSource>,
 }
 
 impl CallRequest {
@@ -162,6 +177,25 @@ impl CallRequest {
             data,
             gas_limit,
             reveal: Vec::new(),
+            blob: None,
+        }
+    }
+
+    /// A call whose calldata is `prefix || blob` (virtual calldata): the blob's versioned hash
+    /// is committed on a journal segment. `reveal` spans apply to the combined calldata.
+    pub fn with_blob(
+        target: Address,
+        prefix: Vec<u8>,
+        blob: BlobSource,
+        gas_limit: u64,
+        reveal: Vec<SegmentSpan>,
+    ) -> Self {
+        Self {
+            target,
+            data: prefix,
+            gas_limit,
+            reveal,
+            blob: Some(blob),
         }
     }
 
@@ -177,6 +211,7 @@ impl CallRequest {
             data,
             gas_limit,
             reveal,
+            blob: None,
         }
     }
 }
@@ -194,6 +229,10 @@ pub struct CallProofRequest {
     pub block: OracleBlockId,
     /// The calls to execute, in order.
     pub calls: Vec<CallRequest>,
+    /// Call templates: one shape, many instances. Expanded (in this order, after `calls`) into
+    /// concrete calls before execution, so a caller submits one template for a hundred calls.
+    #[serde(default)]
+    pub templates: Vec<CallTemplate>,
 }
 
 impl CallProofRequest {
@@ -279,6 +318,7 @@ pub fn partition(data: &[u8], reveal: &[SegmentSpan]) -> Result<Vec<Segment>, St
             length: span.length as u64,
             hash: alloy_primitives::keccak256(&data[start..end]),
             data: Bytes::copy_from_slice(&data[start..end]),
+            kind: BlobEncoding::None.to_u8(),
         });
         cursor = end;
     }
@@ -299,6 +339,7 @@ fn hidden_segment(bytes: &[u8], offset: usize) -> Result<Segment, String> {
         length: bytes.len() as u64,
         hash: alloy_primitives::keccak256(bytes),
         data: Bytes::new(),
+        kind: BlobEncoding::None.to_u8(),
     })
 }
 
@@ -349,21 +390,85 @@ pub fn call_proof<E: SteelGuestEnv>(
 ) -> Result<Vec<CallOutcome>, CallProofError> {
     let mut out = Vec::with_capacity(calls.len());
     for call in calls {
-        // validate the reveal spans *before* running anything, so a bad request fails fast
-        let segments = partition(&call.data, &call.reveal)?;
-        let res = env.call_raw(call.target, call.data.clone().into(), call.gas_limit)?;
-        out.push(CallOutcome {
-            target: call.target,
-            call_data_hash: alloy_primitives::keccak256(&call.data),
-            call_data_length: call.data.len() as u64,
-            gas_limit: call.gas_limit,
-            gas_used: res.gas_used,
-            success: res.success,
-            return_data: res.return_data.to_vec(),
-            segments,
-        });
+        out.push(call_one(env, call)?);
     }
     Ok(out)
+}
+
+/// Expand a request's templates into concrete calls and run them all (calls first, then each
+/// template's instances in order). This is the entry point a guest uses: expansion happens in the
+/// guest, so the journal records the expanded calls.
+pub fn call_proof_request<E: SteelGuestEnv>(
+    env: &mut E,
+    req: &CallProofRequest,
+) -> Result<Vec<CallOutcome>, CallProofError> {
+    let mut calls = req.calls.clone();
+    extensions::expand_all(&req.templates, &mut calls).map_err(CallProofError::Segment)?;
+    call_proof(env, &calls)
+}
+
+/// Execute one call: resolve its blob (decompressing if needed), build the virtual calldata
+/// (`data || blob`), run the call, and build the segment table.
+///
+/// A call with a blob has its `reveal` spans applied to the **prefix**, and the blob is one
+/// segment appended after them carrying the blob's **versioned hash** and its encoding `kind`.
+/// The segments therefore always cover the whole virtual calldata.
+fn call_one<E: SteelGuestEnv>(
+    env: &mut E,
+    call: &CallRequest,
+) -> Result<CallOutcome, CallProofError> {
+    let segments;
+    let data;
+
+    match &call.blob {
+        None => {
+            // validate the reveal spans *before* running anything, so a bad request fails fast
+            segments = partition(&call.data, &call.reveal)?;
+            data = call.data.clone();
+        }
+        Some(b) => {
+            // a blob call's reveal spans apply to the prefix (they cannot reach into the blob:
+            // the blob is one opaque segment committed by its versioned hash)
+            let prefix_len = call.data.len() as u64;
+            if call
+                .reveal
+                .iter()
+                .any(|s| u64::from(s.offset) + u64::from(s.length) > prefix_len)
+            {
+                return Err(CallProofError::Segment(
+                    "reveal span reaches into the blob; a blob is one segment".to_owned(),
+                ));
+            }
+            let encoding = b.payload.kind();
+            let blob = b
+                .payload
+                .clone()
+                .decode()
+                .map_err(CallProofError::Segment)?;
+            let mut segs = partition(&call.data, &call.reveal)?;
+            segs.push(extensions::blob_segment(prefix_len, &blob, encoding));
+            segments = segs;
+            data = extensions::virtual_calldata(&call.data, &blob);
+        }
+    }
+
+    let res = env.call_raw(call.target, data.clone().into(), call.gas_limit)?;
+    // sanity: the segment table must cover the whole calldata
+    debug_assert_eq!(
+        segments.iter().map(|s| s.length).sum::<u64>(),
+        data.len() as u64
+    );
+
+    Ok(CallOutcome {
+        target: call.target,
+        call_data_hash: alloy_primitives::keccak256(&data),
+        call_data_length: data.len() as u64,
+        gas_limit: call.gas_limit,
+        gas_used: res.gas_used,
+        success: res.success,
+        return_data: res.return_data.to_vec(),
+        segments,
+    })
 }
 
 /// The ABI-encoded journal tail: `abi_encode_params(CallResult[])`.
@@ -426,6 +531,8 @@ pub fn validate_call(c: &CallResult) -> Result<(), String> {
         cursor = cursor
             .checked_add(s.length)
             .ok_or_else(|| format!("segment {i}: offset+length overflows"))?;
+        let enc = crate::extensions::BlobEncoding::from_u8(s.kind)
+            .ok_or_else(|| format!("segment {i}: unknown kind {}", s.kind))?;
         if s.data.is_empty() {
             all_shown = false;
         } else {
@@ -436,7 +543,13 @@ pub fn validate_call(c: &CallResult) -> Result<(), String> {
                     s.length
                 ));
             }
-            let h = alloy_primitives::keccak256(&s.data);
+            // a blob segment's hash is the EIP-4844 versioned hash (sha256), not keccak
+            let h = match enc {
+                crate::extensions::BlobEncoding::None => alloy_primitives::keccak256(&s.data),
+                crate::extensions::BlobEncoding::Raw | crate::extensions::BlobEncoding::Gzip => {
+                    crate::extensions::versioned_hash(&s.data)
+                }
+            };
             if h != s.hash {
                 return Err(format!(
                     "segment {i}: shown data hashes to {h}, declared hash is {}",
@@ -506,6 +619,7 @@ pub fn request(
             .into_iter()
             .map(|(target, data, gas_limit)| CallRequest::hidden(target, data, gas_limit))
             .collect(),
+        templates: Vec::new(),
     }
 }
 

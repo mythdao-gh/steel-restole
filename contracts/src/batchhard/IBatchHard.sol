@@ -29,6 +29,10 @@ interface IBatchHard {
         bytes gateData;
         /// @notice The fee the author pays the submitter for including this post, in wei.
         uint256 fee;
+        /// @notice For a blob post: the EIP-4844 versioned hash (`0x01 || sha256(blob)[1:]`) of the
+        ///         blob carrying the post's content. Zero for an ordinary post (content is off-chain
+        ///         and only `contentHash` is in the journal).
+        bytes32 blobVersionedHash;
     }
 
     /// @notice The outcome of verifying a batch.

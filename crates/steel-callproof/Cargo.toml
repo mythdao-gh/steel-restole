@@ -9,7 +9,10 @@ license = { workspace = true }
 steel-core = { workspace = true }
 alloy-primitives = { workspace = true, features = ["serde"] }
 alloy-sol-types = { workspace = true }
+alloy-rpc-types = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+miniz_oxide = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 steel-core = { workspace = true, features = ["host"] }

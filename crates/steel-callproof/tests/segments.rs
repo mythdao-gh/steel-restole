@@ -23,6 +23,7 @@ fn seg(offset: u64, length: u64, hash: [u8; 32], data: &[u8]) -> Segment {
         length,
         hash: hash.into(),
         data: Bytes::copy_from_slice(data),
+        kind: 0,
     }
 }
 

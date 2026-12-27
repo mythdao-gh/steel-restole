@@ -106,6 +106,15 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
         address verifier,
         uint256 feeCap
     ) external payable returns (uint64[] memory ids, uint256 totalFees) {
+        return _postBatch(posts, proof, verifier, feeCap);
+    }
+
+    function _postBatch(
+        Post[] calldata posts,
+        bytes calldata proof,
+        address verifier,
+        uint256 feeCap
+    ) internal returns (uint64[] memory ids, uint256 totalFees) {
         uint256 n = posts.length;
         if (n == 0) revert EmptyBatch();
 
@@ -156,6 +165,45 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
         emit BatchPosted(msg.sender, n, totalFees, verifier);
     }
 
+    /// @notice The **blob** batch: like [`postBatch`] but each post may carry its content in an
+    ///         EIP-4844 blob. `blobVersionedHash` on the post must equal `0x01 || sha256(blob)[1:]`
+    ///         of the blob the submitter supplies, so the post's signed `contentHash` is tied to
+    ///         that blob's data.
+    /// @param blobs   the blob bytes, parallel to `posts` (empty for a non-blob post); a blob's
+    ///                `versionedHash` is checked against the post's `blobVersionedHash`
+    /// @param posts   the posts to land on the Board (each with its author's fee)
+    /// @param proof   opaque proof bytes for the batch's verifier (empty for the direct verifier)
+    /// @param verifier the verifier to use; must be registered (or address(0) for no verification)
+    /// @param feeCap  the maximum per-post fee the submitter accepts
+    /// @dev The blob check is done here (not by the Board, which has no blob concept): a blob post
+    ///      whose `blobVersionedHash` does not match its blob reverts. The non-ZK path can check
+    ///      the blob inline; the zkVM call-proof proves the same binding with a blob segment whose
+    ///      hash is the versioned hash.
+    function postBatchBlob(
+        bytes[] calldata blobs,
+        Post[] calldata posts,
+        bytes calldata proof,
+        address verifier,
+        uint256 feeCap
+    ) external payable returns (uint64[] memory ids, uint256 totalFees) {
+        if (blobs.length != posts.length) revert BlobLengthMismatch(blobs.length, posts.length);
+        // check each blob post's versioned hash matches the supplied blob
+        for (uint256 i = 0; i < posts.length; i++) {
+            bytes32 declared = posts[i].blobVersionedHash;
+            if (declared != bytes32(0)) {
+                bytes32 actual = _versionedHash(blobs[i]);
+                if (actual != declared) revert BlobHashMismatch(i, declared, actual);
+            }
+        }
+        // reuse the ordinary batch path for verify → submit → forward
+        return _postBatch(posts, proof, verifier, feeCap);
+    }
+
+    function _versionedHash(bytes calldata blob) private pure returns (bytes32 h) {
+        h = sha256(blob);
+        h = (h & 0x00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff) | bytes32(uint256(0x01) << 248);
+    }
+
     // ---- events / errors ----------------------------------------------------
 
     event BoardSet(address board);
@@ -163,5 +211,7 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
 
     error ZeroAddress();
     error AlreadyOwned();
+    error BlobLengthMismatch(uint256 blobs, uint256 posts);
+    error BlobHashMismatch(uint256 index, bytes32 declared, bytes32 actual);
     error NotOwner(address caller);
 }

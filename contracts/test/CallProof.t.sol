@@ -63,7 +63,7 @@ contract CallProofTest is Test {
             length: 4,
             hash: callDataHash,
             data: hex"deadbeef"
-        });
+        , kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -85,7 +85,7 @@ contract CallProofTest is Test {
         returns (CallProof.CallResult[] memory)
     {
         CallProof.Segment[] memory segs = new CallProof.Segment[](1);
-        segs[0] = CallProof.Segment({offset: 0, length: len, hash: callDataHash, data: hex""});
+        segs[0] = CallProof.Segment({offset: 0, length: len, hash: callDataHash, data: hex"", kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -130,8 +130,8 @@ contract CallProofTest is Test {
 
     function test_decode_rejectsNonContiguousSegments() public {
         CallProof.Segment[] memory segs = new CallProof.Segment[](2);
-        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex""});
-        segs[1] = CallProof.Segment({offset: 8, length: 4, hash: keccak256(hex"bbbb"), data: hex""});
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"", kind: 0});
+        segs[1] = CallProof.Segment({offset: 8, length: 4, hash: keccak256(hex"bbbb"), data: hex"", kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -150,7 +150,7 @@ contract CallProofTest is Test {
     function test_decode_rejectsSegmentLengthMismatch() public {
         CallProof.Segment[] memory segs = new CallProof.Segment[](1);
         // declared length 8, actual shown data 4
-        segs[0] = CallProof.Segment({offset: 0, length: 8, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        segs[0] = CallProof.Segment({offset: 0, length: 8, hash: keccak256(hex"aaaa"), data: hex"aaaa", kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -173,7 +173,7 @@ contract CallProofTest is Test {
             length: 4,
             hash: keccak256(hex"ffff"), // wrong
             data: hex"aaaa"
-        });
+        , kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -191,7 +191,7 @@ contract CallProofTest is Test {
 
     function test_decode_rejectsLengthCoversNotCalldata() public {
         CallProof.Segment[] memory segs = new CallProof.Segment[](1);
-        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa", kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -209,7 +209,7 @@ contract CallProofTest is Test {
 
     function test_decode_rejectsFullyShownCallDataHashMismatch() public {
         CallProof.Segment[] memory segs = new CallProof.Segment[](1);
-        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa", kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
@@ -258,13 +258,13 @@ contract CallProofTest is Test {
             length: uint64(head.length),
             hash: headHash,
             data: head
-        });
+        , kind: 0});
         segs[1] = CallProof.Segment({
             offset: uint64(head.length),
             length: uint64(sig.length),
             hash: sigHash,
             data: hex"" // hidden
-        });
+        , kind: 0});
 
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
@@ -373,7 +373,7 @@ contract CallProofTest is Test {
     /// here with the exact same segment table. If the Rust or Solidity struct layout drifts,
     /// this fails.
     function test_CrossLanguage_SegmentedJournalDecodes() public pure {
-        bytes memory journal = hex"000000000000000000000000000000000000000000000000000000000000000722222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa92d0f64821bb7f3774e882005313b1961071478cabfd13a3646690cba3d9ea1400000000000000000000000000000000000000000000000000000000000000240000000000000000000000000000000000000000000000000000000005f5e100000000000000000000000000000000000000000000000000000000000000520800000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f2ceb9868ddc0e836fcf6e24a4c736ba1c04bb780b47c48c0d73f66b475fb766000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000020b569321de72d0af89c2fb48a484de3fc9343f31600ae1f3e13d633cb48cbf81600000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000";
+        bytes memory journal = hex"000000000000000000000000000000000000000000000000000000000000000722222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa92d0f64821bb7f3774e882005313b1961071478cabfd13a3646690cba3d9ea1400000000000000000000000000000000000000000000000000000000000000240000000000000000000000000000000000000000000000000000000005f5e100000000000000000000000000000000000000000000000000000000000000520800000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f2ceb9868ddc0e836fcf6e24a4c736ba1c04bb780b47c48c0d73f66b475fb76600000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000020b569321de72d0af89c2fb48a484de3fc9343f31600ae1f3e13d633cb48cbf81600000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
         CallProof.Proof memory p = CallProof.decode(journal);
         assertEq(p.calls.length, 1);
         assertEq(p.calls[0].target, address(0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa));
@@ -409,13 +409,13 @@ contract CallProofTest is Test {
                 sig[i] = bytes1(uint8(i + n));
             }
             CallProof.Segment[] memory segs = new CallProof.Segment[](2);
-            segs[0] = CallProof.Segment({offset: 0, length: headLen, hash: headHash, data: head});
+            segs[0] = CallProof.Segment({offset: 0, length: headLen, hash: headHash, data: head, kind: 0});
             segs[1] = CallProof.Segment({
                 offset: headLen,
                 length: uint64(sig.length),
                 hash: keccak256(sig),
                 data: hex""
-            });
+            , kind: 0});
             calls[n] = CallProof.CallResult({
                 target: address(uint160(0x1000 + n)),
                 callDataHash: keccak256(abi.encodePacked(head, sig)),
@@ -536,15 +536,15 @@ contract CallProofTest is Test {
     /// The zkVM verifier satisfies the same `ICallProof` seam, with
     /// `proof = abi.encode(journal, seal)`.
     function test_zkvmVerifier_satisfiesSeam() public {
-        address target = _etched("0x602a60005260206000f3");
+        address tgt = _etched("0x602a60005260206000f3");
         // a call with EMPTY calldata, one shown segment of length 0? empty calldata has no
         // segments; use one hidden-free approach: a 4-byte calldata with one shown segment.
         bytes memory data = hex"deadbeef";
         CallProof.Segment[] memory segs = new CallProof.Segment[](1);
-        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(data), data: data});
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(data), data: data, kind: 0});
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
-            target: target,
+            target: tgt,
             callDataHash: keccak256(data),
             callDataLength: 4,
             gasLimit: 100_000,
@@ -556,7 +556,7 @@ contract CallProofTest is Test {
         bytes memory journal = _journal(calls);
         receipts.setAllow(bytes32(uint256(1)), true);
         ICallProof seam = ICallProof(address(verifier));
-        CallQuery memory q = CallQuery({target: target, data: data, gasLimit: 100_000});
+        CallQuery memory q = CallQuery({target: tgt, data: data, gasLimit: 100_000});
         uint64 used = seam.requireQueryReturnRaw(q, hex"deadbeef", abi.encode(journal, hex""));
         assertEq(used, 21_000);
     }
@@ -566,6 +566,129 @@ contract CallProofTest is Test {
         CallQuery memory q = CallQuery({target: address(1), data: hex"", gasLimit: 1});
         vm.expectRevert();
         seam.requireQueryReturnRaw(q, hex"", hex"");
+    }
+
+
+    /// --- 1. batch require: one receipt, many call checks ---------------------------------
+
+    function test_requireCallsReturn_batch() public {
+        // build a journal with 2 calls, then require both against one receipt
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](2);
+        bytes memory d0 = hex"deadbeef";
+        bytes memory d1 = hex"cafebabe";
+        for (uint256 i = 0; i < 2; i++) {
+            bytes memory d = i == 0 ? d0 : d1;
+            CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+            segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(d), data: d, kind: 0});
+            calls[i] = CallProof.CallResult({
+                target: address(uint160(0x100 + i)),
+                callDataHash: keccak256(d),
+                callDataLength: 4,
+                gasLimit: 100_000,
+                gasUsed: 21_000,
+                success: true,
+                returnData: abi.encode(uint256(i + 1)),
+                segments: segs
+            });
+        }
+        bytes memory journal = _journal(calls);
+        receipts.setAllow(bytes32(uint256(1)), true);
+
+        address[] memory targets = new address[](2);
+        bytes32[] memory cdh = new bytes32[](2);
+        bytes32[] memory rdh = new bytes32[](2);
+        for (uint256 i = 0; i < 2; i++) {
+            targets[i] = address(uint160(0x100 + i));
+            cdh[i] = keccak256(i == 0 ? d0 : d1);
+            rdh[i] = keccak256(abi.encode(uint256(i + 1)));
+        }
+        uint64 gasSum = verifier.requireCallsReturn(journal, hex"", targets, cdh, rdh);
+        assertEq(gasSum, 42_000, "sum of the proven gas costs");
+    }
+
+    function test_requireCallsReturn_rejectsWrongLengths() public {
+        address[] memory targets = new address[](2);
+        bytes32[] memory cdh = new bytes32[](1);
+        bytes32[] memory rdh = new bytes32[](2);
+        vm.expectRevert();
+        verifier.requireCallsReturn(hex"", hex"", targets, cdh, rdh);
+    }
+
+    /// --- 2. blob segments: versioned hash + kind checks ------------------------------------
+
+    function test_decode_acceptsBlobSegmentWithVersionedHash() public view {
+        // a blob segment: kind 1 (raw), hash = 0x01 || sha256(blob)[1:]
+        bytes memory blob = hex"0102030405060708";
+        bytes32 vh = sha256(blob);
+        vh = (vh & 0x00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff) | bytes32(uint256(0x01) << 248);
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 8, hash: vh, data: blob, kind: 1});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: address(0xbeef),
+            callDataHash: keccak256(blob),
+            callDataLength: 8,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        // needs a valid commitment head; use the journal builder from a helper
+        CallProof.Proof memory p = _decodeWithCommitment(abi.encode(calls));
+        assertEq(p.calls[0].segments[0].kind, 1);
+        assertEq(p.calls[0].segments[0].hash, vh);
+    }
+
+    function test_decode_rejectsUnknownSegmentKind() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa", kind: 9});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: address(0xbeef),
+            callDataHash: keccak256(hex"aaaa"),
+            callDataLength: 4,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_wrapCalls(abi.encode(calls)));
+    }
+
+    function test_decode_rejectsBlobSegmentWithKeccakHash() public {
+        // a kind=1 (blob) segment whose hash is keccak (not the versioned hash) must fail
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa", kind: 1});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: address(0xbeef),
+            callDataHash: keccak256(hex"aaaa"),
+            callDataLength: 4,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_wrapCalls(abi.encode(calls)));
+    }
+
+    /// Wrap an encoded CallResult[] into a journal with a valid commitment head.
+    function _wrapCalls(bytes memory callsEncoded) internal view returns (bytes memory) {
+        bytes memory commitment = abi.encode(Steel.Commitment({
+            id: targetBlock,
+            digest: blockhash(targetBlock),
+            configID: ChainSpec.configID()
+        }));
+        return abi.encodePacked(commitment, callsEncoded);
+    }
+
+    function _decodeWithCommitment(bytes memory callsEncoded) internal view returns (CallProof.Proof memory) {
+        return CallProof.decode(_wrapCalls(callsEncoded));
     }
 
 }

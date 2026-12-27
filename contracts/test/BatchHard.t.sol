@@ -197,7 +197,8 @@ contract BatchHardTest is Test {
             deadline: deadline,
             sig: sig,
             gateData: hex"",
-            fee: fee
+            fee: fee,
+            blobVersionedHash: bytes32(0)
         });
     }
 
@@ -437,6 +438,65 @@ contract BatchHardTest is Test {
         (uint64[] memory ids,) = batchhard.postBatch{value: 0}(posts, hex"", address(v), FEE_CAP);
         assertEq(ids.length, 2);
         assertEq(board.nextId(), 3);
+    }
+
+
+    // ---- 2. blob posts --------------------------------------------------------------------
+
+    /// A blob post: `postBatchBlob` checks each post's `blobVersionedHash` against the blob, then
+    /// posts through the same verify → submit → forward path.
+    function test_postBatchBlob_checksVersionedHashAndLands() public {
+        bytes memory blob = hex"0102030405060708090a0b0c0d0e0f10";
+        bytes32 vh = sha256(blob);
+        vh = (vh & 0x00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff) | bytes32(uint256(0x01) << 248);
+
+        IBatchHard.Post[] memory posts = new IBatchHard.Post[](1);
+        posts[0] = _post(1, 0, keccak256(blob));
+        posts[0].blobVersionedHash = vh;
+
+        bytes[] memory blobs = new bytes[](1);
+        blobs[0] = blob;
+
+        vm.prank(submitter);
+        (uint64[] memory ids,) = batchhard.postBatchBlob{value: 0}(blobs, posts, hex"", address(0), FEE_CAP);
+        assertEq(ids.length, 1);
+        assertEq(board.nextId(), 2);
+    }
+
+    /// A blob post whose versioned hash does not match the blob reverts (nothing lands).
+    function test_postBatchBlob_rejectsWrongVersionedHash() public {
+        bytes memory blob = hex"0102030405060708090a0b0c0d0e0f10";
+        IBatchHard.Post[] memory posts = new IBatchHard.Post[](1);
+        posts[0] = _post(1, 0, keccak256(blob));
+        posts[0].blobVersionedHash = keccak256(blob); // wrong: keccak instead of the versioned hash
+
+        bytes[] memory blobs = new bytes[](1);
+        blobs[0] = blob;
+
+        vm.prank(submitter);
+        vm.expectRevert();
+        batchhard.postBatchBlob{value: 0}(blobs, posts, hex"", address(0), FEE_CAP);
+        assertEq(board.nextId(), 1, "no post landed");
+    }
+
+    function test_postBatchBlob_lengthMismatchReverts() public {
+        IBatchHard.Post[] memory posts = new IBatchHard.Post[](1);
+        posts[0] = _post(1, 0, keccak256("x"));
+        bytes[] memory blobs = new bytes[](0);
+        vm.prank(submitter);
+        vm.expectRevert();
+        batchhard.postBatchBlob{value: 0}(blobs, posts, hex"", address(0), FEE_CAP);
+    }
+
+    /// A non-blob post (blobVersionedHash == 0) works through postBatchBlob with an empty blob.
+    function test_postBatchBlob_allowsNonBlobPost() public {
+        IBatchHard.Post[] memory posts = new IBatchHard.Post[](1);
+        posts[0] = _post(1, 0, keccak256("x"));
+        bytes[] memory blobs = new bytes[](1);
+        blobs[0] = hex"";
+        vm.prank(submitter);
+        (uint64[] memory ids,) = batchhard.postBatchBlob{value: 0}(blobs, posts, hex"", address(0), FEE_CAP);
+        assertEq(ids.length, 1);
     }
 
 }

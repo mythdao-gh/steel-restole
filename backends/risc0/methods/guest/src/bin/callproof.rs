@@ -23,7 +23,7 @@
 // `entry!(main)` defines the real entry point; suppress the standard one.
 #![no_main]
 
-use steel_callproof::{CallOutcome, CallProofRequest, call_proof, journal};
+use steel_callproof::{CallOutcome, CallProofRequest, call_proof_request, journal};
 use steel_risc0_core::init;
 
 fn main() {
@@ -33,12 +33,12 @@ fn main() {
     // phase 1: recording. State accesses are served by the host as raw values.
     let mut oracle_env = init(chain_spec, request.block).expect("oracle init failed");
     let recorded: Vec<CallOutcome> =
-        call_proof(&mut oracle_env, &request.calls).expect("recording pass failed");
+        call_proof_request(&mut oracle_env, &request).expect("recording pass failed");
 
     // phase 2: validation. The host hands over the proofs for exactly the served accesses.
     let mut validated_env = oracle_env.finalize().expect("finalize failed");
     let validated: Vec<CallOutcome> =
-        call_proof(&mut validated_env, &request.calls).expect("validation pass failed");
+        call_proof_request(&mut validated_env, &request).expect("validation pass failed");
     assert_eq!(
         recorded, validated,
         "recording/validation mismatch (proven state disagrees)"

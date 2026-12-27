@@ -47,6 +47,7 @@ bincode = { version = "1.3" }
 delegate = "0.13"
 enumn = "0.1"
 log = "0.4"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 once_cell = { version = "1", default-features = false, features = ["alloc"] }
 revm = { version = "38.0.0", default-features = false }
 serde = { version = "1.0", default-features = false }

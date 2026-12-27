@@ -18,8 +18,9 @@ import {Steel} from "./Steel.sol";
 ///   struct Segment {
 ///       uint64 offset;        // byte offset within the calldata
 ///       uint64 length;        // byte length
-///       bytes32 hash;         // keccak256 of the segment's bytes
+///       bytes32 hash;         // keccak256 of the bytes, or the EIP-4844 versioned hash for a blob
 ///       bytes data;           // the shown bytes; EMPTY when the segment is kept in-proof
+///       uint8 kind;           // 0 = calldata bytes, 1 = blob raw, 2 = blob gzip
 ///   }
 ///   struct CallResult {
 ///       address target;       // call target
@@ -76,6 +77,7 @@ library CallProof {
         uint64 length;
         bytes32 hash;
         bytes data;
+        uint8 kind; // 0 = calldata bytes, 1 = blob raw, 2 = blob gzip
     }
 
     /// One proven call outcome. Field order/types are the ABI contract with the Rust
@@ -108,6 +110,7 @@ library CallProof {
     error SegmentHashMismatch(uint256 callIndex, uint256 segmentIndex, bytes32 declared, bytes32 actual);
     error SegmentsLengthMismatch(uint256 callIndex, uint256 covered, uint64 callDataLength);
     error CallDataHashMismatch(uint256 callIndex, bytes32 declared, bytes32 actual);
+    error UnknownSegmentKind(uint256 callIndex, uint256 segmentIndex, uint8 kind);
 
     /// @notice Decode a call-proof journal into its commitment and call outcomes, checking each
     ///         call's segment table.
@@ -146,6 +149,7 @@ library CallProof {
                 revert SegmentNotContiguous(callIndex, i, s.offset, uint64(cursor));
             }
             if (s.length == 0) revert SegmentEmpty(callIndex, i);
+            if (s.kind > 2) revert UnknownSegmentKind(callIndex, i, s.kind);
             cursor += s.length;
             if (s.data.length == 0) {
                 // kept in-proof: only the hash is committed
@@ -154,7 +158,8 @@ library CallProof {
                 if (s.data.length != s.length) {
                     revert SegmentLengthMismatch(callIndex, i, s.length, s.data.length);
                 }
-                bytes32 actual = keccak256(s.data);
+                // a blob segment's hash is its EIP-4844 versioned hash (sha256), not keccak
+                bytes32 actual = s.kind == 0 ? keccak256(s.data) : _versionedHash(s.data);
                 if (actual != s.hash) {
                     revert SegmentHashMismatch(callIndex, i, s.hash, actual);
                 }
@@ -170,6 +175,12 @@ library CallProof {
                 revert CallDataHashMismatch(callIndex, c.callDataHash, actual);
             }
         }
+    }
+
+    /// @dev EIP-4844 versioned hash: `0x01 || sha256(blob)[1:]`.
+    function _versionedHash(bytes memory blob) private pure returns (bytes32 h) {
+        h = sha256(blob);
+        h = (h & 0x00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff) | bytes32(uint256(0x01) << 248);
     }
 
     /// @dev Concatenates a call's shown segments into one buffer (used only for the fully-shown
@@ -589,4 +600,36 @@ contract CallProofVerifier is ICallProof {
         if (actual != returnDataHash) revert ReturnDataMismatch(target, returnDataHash, actual);
         return c.gasUsed;
     }
+
+    /// @notice **Batch requirement**: authenticate the journal once, then check many expected
+    ///         call outcomes against it. This is the Solidity side of a *template batch* — one
+    ///         receipt, N checks, instead of paying to verify the receipt for each call.
+    /// @param journal      the call-proof journal
+    /// @param seal         the zkVM receipt
+    /// @param targets      expected call targets
+    /// @param callDataHashes `keccak256(calldata)` for each expected call
+    /// @param returnDataHashes `keccak256(expected return)` for each expected call
+    /// @return gasUsedSum  the sum of the proven gas costs of the matched calls
+    /// @dev All three arrays must have the same length. Use this in a consumer contract that
+    ///      checks a batch of calls (e.g. a template expansion) against one proof.
+    function requireCallsReturn(
+        bytes calldata journal,
+        bytes calldata seal,
+        address[] calldata targets,
+        bytes32[] calldata callDataHashes,
+        bytes32[] calldata returnDataHashes
+    ) external view returns (uint64 gasUsedSum) {
+        if (
+            targets.length != callDataHashes.length
+                || targets.length != returnDataHashes.length
+        ) revert ArrayLengthMismatch();
+        CallProof.Proof memory p = verifiedJournal(journal, seal);
+        for (uint256 i = 0; i < targets.length; i++) {
+            gasUsedSum += _requireCallReturn(
+                p, targets[i], callDataHashes[i], returnDataHashes[i]
+            );
+        }
+    }
+
+    error ArrayLengthMismatch();
 }

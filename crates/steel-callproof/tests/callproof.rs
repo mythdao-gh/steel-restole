@@ -54,6 +54,7 @@ fn journal_encoding_is_commitment_plus_abi_call_results() {
             length: 36,
             hash: b256!("3333333333333333333333333333333333333333333333333333333333333333"),
             data: alloy_primitives::Bytes::new(),
+            kind: 0,
         }],
     }];
     let j = journal(&commitment, &outcomes);

@@ -140,6 +140,7 @@ impl CallProofVector {
             chain_id: self.chain_spec().chain_id(),
             block: OracleBlockId::Number(self.block),
             calls: self.calls.clone(),
+            templates: Vec::new(),
         }
     }
 
