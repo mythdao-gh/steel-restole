@@ -195,6 +195,32 @@ adapter. A zero `imageId` must fail closed.
 A test suite built only from honest journals will not catch this — the forgery case needs an
 explicit negative test (a real commitment + a fabricated tail must be refused).
 
+### Segmented calldata in a journal: show some segments, hide the rest
+
+A call-proof journal (see `crates/steel-callproof` and `contracts/src/CallProof.sol`) carries
+each call's calldata **partitioned into segments**. A request names the byte spans to *show*
+(`CallRequest::reveal`); the guest splits the calldata at exactly those spans, commits the named
+spans with their bytes, and commits the gaps **by hash only** (kept in-proof). The segment table
+is contiguous and covers the whole calldata.
+
+The point is ERC-1271 and anything signature-shaped: the consumer needs the calldata *head*
+(`isValidSignature`'s selector + digest) and the magic return value, while the **signature** —
+kilobytes of a WOTS+C signature, or a nested proof blob — need never reach calldata. One journal
+may hold many such calls, so one receipt **aggregates signatures**: N verifications, each run
+in-proof at full size, and the chain pays only for N shown heads.
+
+Hiding a segment does not weaken the binding: the receipt authenticates the journal
+(image ⇒ these exact segment hashes), and the guest's code is what splits the calldata and hands
+it to the EVM, so a hidden segment's `hash` is the digest of the bytes that were actually
+executed. A shown segment's `data` is length- and hash-checked on decode, and a fully-shown call
+is re-hashed against `callDataHash`. A call with any hidden segment is *not* re-hashed as a whole
+(the guest never concatenates it); its binding rests on the receipt plus the per-segment hashes.
+
+On-chain: `CallProofVerifier.requireSegmentReturn` / `requireShownSegmentReturn` match a call by
+`(target, segmentIndex, segmentHash)` rather than by the whole `callDataHash`, so the signature
+can stay hidden. `docs` note: `SegmentsLengthMismatch`/`SegmentNotContiguous` et al. in
+`CallProof.decode` make a malformed partition revert rather than silently truncate.
+
 ---
 
 ## 4. Guest program

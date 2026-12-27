@@ -74,9 +74,10 @@ async fn callproof_guest_end_to_end() {
 
     // Airbender's 8 output words are the keccak256 binding of the full journal. Rebuild the
     // expected journal from the vector by executing the same calls host-side (Steel's own EVM).
-    let expected_journal = steel_conformance::callproof::expected_journal(provider.clone(), &vector)
-        .await
-        .expect("expected journal");
+    let expected_journal =
+        steel_conformance::callproof::expected_journal(provider.clone(), &vector)
+            .await
+            .expect("expected journal");
     // the expected journal must decode to the vector
     vector
         .assert_journal(&expected_journal)

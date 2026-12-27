@@ -22,18 +22,22 @@
 use alloy::providers::{Provider, ext::AnvilApi};
 use alloy_primitives::{Address, B256, Bytes, U256, address, hex, keccak256};
 use alloy_sol_types::{SolCall, sol};
-use steel_callproof::{CallProofRequest, CallRequest};
+use steel_callproof::{CallProofRequest, CallRequest, SegmentSpan};
 use steel_core::ethereum::STEEL_TEST_OSAKA_CHAIN_SPEC;
 use steel_core::oracle::OracleBlockId;
 
 sol! {
     contract Value {
         function val() external view returns (uint256);
+        /// Returns the calldataload(4) word — used for the segmented-calldata case.
+        function echo(bytes32 x) external pure returns (bytes32);
     }
 }
 
 /// `val()` runtime: `sload(0)`, return it (`PUSH1 0 SLOAD PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN`).
 const VALUE_RUNTIME: &str = "60005460005260206000f3";
+/// `echo(bytes32)` runtime: `calldataload(4)`, return it.
+const ECHO_RUNTIME: &str = "60043560005260206000f3";
 /// Reverts unconditionally: `PUSH1 0 PUSH1 0 REVERT`.
 const REVERT_RUNTIME: &str = "60006000fd";
 
@@ -46,6 +50,8 @@ pub struct CallProofVector {
     pub reverts: Address,
     /// The EOA-like target (no code).
     pub eoa: Address,
+    /// The `echo(bytes32)` contract: returns its argument.
+    pub echo: Address,
     /// The pinned block number.
     pub block: u64,
     /// The pinned block hash.
@@ -57,6 +63,10 @@ pub struct CallProofVector {
 /// The gas limit given to the `val()` call: far above the EIP-7825 tx cap.
 pub const HUGE_GAS: u64 = 100_000_000;
 
+/// The argument word passed to the segmented `echo(bytes32)` call.
+pub const ECHO_ARG: B256 =
+    alloy_primitives::b256!("abababababababababababababababababababababababababababababababab");
+
 /// Deploys the vector's contracts on an anvil (Osaka EVM) and returns the pinned read target.
 ///
 /// The caller keeps the provider (dropping it stops anvil).
@@ -66,6 +76,7 @@ pub async fn seed_callproof<P: Provider<alloy::network::Ethereum>>(
     let value = address!("00000000000000000000000000000000000000aa");
     let reverts = address!("00000000000000000000000000000000000000bb");
     let eoa = address!("00000000000000000000000000000000000000ee");
+    let echo = address!("00000000000000000000000000000000000000cc");
 
     provider
         .anvil_set_code(value, Bytes::from(hex::decode(VALUE_RUNTIME)?))
@@ -76,6 +87,9 @@ pub async fn seed_callproof<P: Provider<alloy::network::Ethereum>>(
         .await?;
     provider
         .anvil_set_code(reverts, Bytes::from(hex::decode(REVERT_RUNTIME)?))
+        .await?;
+    provider
+        .anvil_set_code(echo, Bytes::from(hex::decode(ECHO_RUNTIME)?))
         .await?;
     provider.anvil_mine(Some(1), None).await?;
 
@@ -88,27 +102,26 @@ pub async fn seed_callproof<P: Provider<alloy::network::Ethereum>>(
         .hash;
 
     let calls = vec![
-        CallRequest {
-            target: value,
-            data: Value::valCall {}.abi_encode(),
-            gas_limit: HUGE_GAS,
-        },
-        CallRequest {
-            target: reverts,
-            data: Value::valCall {}.abi_encode(),
-            gas_limit: 5_000_000,
-        },
-        CallRequest {
-            target: eoa,
-            data: vec![0x12, 0x34, 0x56, 0x78],
-            gas_limit: 5_000_000,
-        },
+        // a fully-hidden call: the whole calldata is one in-proof segment
+        CallRequest::hidden(value, Value::valCall {}.abi_encode(), HUGE_GAS),
+        // a reverting call, hidden
+        CallRequest::hidden(reverts, Value::valCall {}.abi_encode(), 5_000_000),
+        // an EOA call, hidden
+        CallRequest::hidden(eoa, vec![0x12, 0x34, 0x56, 0x78], 5_000_000),
+        // a segmented call: the 4-byte selector is SHOWN, the 32-byte argument word HIDDEN
+        CallRequest::revealed(
+            echo,
+            Value::echoCall { x: ECHO_ARG }.abi_encode(),
+            5_000_000,
+            vec![SegmentSpan::new(0, 4)],
+        ),
     ];
 
     Ok(CallProofVector {
         value,
         reverts,
         eoa,
+        echo,
         block,
         block_hash,
         calls,
@@ -152,7 +165,7 @@ impl CallProofVector {
             commitment.configID == self.chain_spec().digest(),
             "commitment configID"
         );
-        anyhow::ensure!(results.len() == 3, "expected 3 call results");
+        anyhow::ensure!(results.len() == 4, "expected 4 call results");
 
         // call 1: val() == 42, huge gas limit preserved
         anyhow::ensure!(results[0].target == self.value, "call 1 target");
@@ -182,6 +195,44 @@ impl CallProofVector {
         anyhow::ensure!(results[2].target == self.eoa, "call 3 target");
         anyhow::ensure!(results[2].success, "call 3 success");
         anyhow::ensure!(results[2].returnData.is_empty(), "call 3 empty return");
+
+        // call 4: segmented — segment 0 (the selector) is SHOWN, segment 1 HIDDEN
+        anyhow::ensure!(results[3].target == self.echo, "call 4 target");
+        anyhow::ensure!(results[3].success, "call 4 success");
+        anyhow::ensure!(
+            results[3].returnData.as_ref() == ECHO_ARG.as_slice(),
+            "call 4 echo returned its hidden argument"
+        );
+        anyhow::ensure!(
+            results[3].segments.len() == 2,
+            "call 4 has 2 segments, got {} (len {}, hash {})",
+            results[3].segments.len(),
+            results[3].callDataLength,
+            results[3].callDataHash
+        );
+        let echo_data = Value::echoCall { x: ECHO_ARG }.abi_encode();
+        let shown = &results[3].segments[0];
+        anyhow::ensure!(shown.offset == 0 && shown.length == 4, "call 4 shown span");
+        anyhow::ensure!(
+            shown.data.as_ref() == &echo_data[..4],
+            "call 4 segment 0 is the selector"
+        );
+        let hidden = &results[3].segments[1];
+        anyhow::ensure!(
+            hidden.offset == 4 && hidden.length == 32,
+            "call 4 hidden span"
+        );
+        anyhow::ensure!(hidden.data.is_empty(), "call 4 hidden segment has no data");
+        anyhow::ensure!(
+            hidden.hash == keccak256(&echo_data[4..]),
+            "call 4 hidden segment hash"
+        );
+        // the whole calldata is still bound by callDataHash
+        anyhow::ensure!(
+            results[3].callDataHash == keccak256(&echo_data),
+            "call 4 callDataHash"
+        );
+        anyhow::ensure!(results[3].callDataLength == 36, "call 4 length");
         Ok(())
     }
 }

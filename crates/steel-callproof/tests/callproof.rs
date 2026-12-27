@@ -44,10 +44,17 @@ fn journal_encoding_is_commitment_plus_abi_call_results() {
     let outcomes = vec![CallOutcome {
         target: address!("00000000000000000000000000000000000000aa"),
         call_data_hash: b256!("3333333333333333333333333333333333333333333333333333333333333333"),
+        call_data_length: 36,
         gas_limit: HUGE,
         gas_used: 21_000,
         success: true,
         return_data: vec![0u8; 32],
+        segments: vec![steel_callproof::Segment {
+            offset: 0,
+            length: 36,
+            hash: b256!("3333333333333333333333333333333333333333333333333333333333333333"),
+            data: alloy_primitives::Bytes::new(),
+        }],
     }];
     let j = journal(&commitment, &outcomes);
     // the first 96 bytes are the commitment itself
@@ -129,11 +136,7 @@ async fn call_raw_honours_arbitrary_gas_limit() {
     assert!(outcome.gas_used > 0);
 
     // and the call-proof app over a `SteelGuestEnv` matches a direct call
-    let calls = vec![CallRequest {
-        target: value,
-        data: data.clone(),
-        gas_limit: HUGE,
-    }];
+    let calls = vec![CallRequest::hidden(value, data.clone(), HUGE)];
     let outcomes = call_proof(&mut env, &calls).expect("call_proof");
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].gas_limit, HUGE);

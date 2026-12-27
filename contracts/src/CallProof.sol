@@ -15,18 +15,44 @@ import {Steel} from "./Steel.sol";
 ///   offset 96..     abi_encode_params(CallResult[])
 ///
 /// where
+///   struct Segment {
+///       uint64 offset;        // byte offset within the calldata
+///       uint64 length;        // byte length
+///       bytes32 hash;         // keccak256 of the segment's bytes
+///       bytes data;           // the shown bytes; EMPTY when the segment is kept in-proof
+///   }
 ///   struct CallResult {
 ///       address target;       // call target
-///       bytes32 callDataHash; // keccak256(calldata)
+///       bytes32 callDataHash; // keccak256(whole calldata)
+///       uint64 callDataLength;
 ///       uint64 gasLimit;      // gas limit the guest gave the call
 ///       uint64 gasUsed;       // gas the call actually used
 ///       bool success;         // false for a revert or halt (out-of-gas)
 ///       bytes returnData;     // return (or revert) data; empty for a halt
+///       Segment[] segments;   // ordered, contiguous partition of the calldata
 ///   }
 ///
 /// The tail is a FLAT `abi_encode_params` of one array, not a wrapped tuple, so
 /// `commitment.abi_encode()` is exactly the first 96 bytes and the tail decodes with
 /// `abi.decode(tail, (CallResult[]))`.
+///
+/// ## Segmented calldata: show some segments, keep the rest in-proof
+///
+/// A call's calldata is often much larger than the part a consumer must see. ERC-1271 is the
+/// motivating case: the consumer needs `isValidSignature(digest, signature)`'s head and the
+/// magic return value, while the signature itself may be kilobytes (a WOTS+C signature, a nested
+/// proof blob). So the guest partitions the calldata into **segments**: the spans the request
+/// named are committed *with their bytes* (shown), and the gaps between them are committed *by
+/// hash only* (kept in-proof).
+///
+/// A consumer can then require a call by a segment — "`signer` was called with a calldata whose
+/// segment 0 is this head and returned the magic value" — without the signature ever reaching
+/// calldata. One journal may carry many such calls, which **aggregates signatures**: one receipt
+/// attests N verifications, each run in-proof at full size, while the chain pays for N heads.
+///
+/// Hiding a segment does not weaken the binding: the zkVM receipt authenticates the journal
+/// (image ⇒ these exact segment hashes), and the guest is what splits the calldata and passes it
+/// to the EVM, so a hidden segment's `hash` is the digest of the very bytes that were executed.
 ///
 /// ## Authenticating the journal: the commitment is NOT enough
 ///
@@ -43,15 +69,26 @@ import {Steel} from "./Steel.sol";
 /// Airbender commits `keccak256(journal)` as 8 words). The consumer passes a verified journal, or
 /// uses [`CallProofVerifier`] below with its backend adapter.
 library CallProof {
+    /// One segment of a call's calldata: shown (`data` non-empty) or kept in-proof (`data`
+    /// empty, `hash` only). Mirrors `steel_callproof::Segment`.
+    struct Segment {
+        uint64 offset;
+        uint64 length;
+        bytes32 hash;
+        bytes data;
+    }
+
     /// One proven call outcome. Field order/types are the ABI contract with the Rust
     /// `steel_callproof::CallResult`.
     struct CallResult {
         address target;
         bytes32 callDataHash;
+        uint64 callDataLength;
         uint64 gasLimit;
         uint64 gasUsed;
         bool success;
         bytes returnData;
+        Segment[] segments;
     }
 
     /// A decoded call-proof journal: the block commitment and the proven call outcomes.
@@ -65,10 +102,20 @@ library CallProof {
 
     error JournalTooShort(uint256 length);
     error TrailingData(uint256 expected, uint256 actual);
+    error SegmentNotContiguous(uint256 callIndex, uint256 segmentIndex, uint64 offset, uint64 expected);
+    error SegmentEmpty(uint256 callIndex, uint256 segmentIndex);
+    error SegmentLengthMismatch(uint256 callIndex, uint256 segmentIndex, uint256 declared, uint256 actual);
+    error SegmentHashMismatch(uint256 callIndex, uint256 segmentIndex, bytes32 declared, bytes32 actual);
+    error SegmentsLengthMismatch(uint256 callIndex, uint256 covered, uint64 callDataLength);
+    error CallDataHashMismatch(uint256 callIndex, bytes32 declared, bytes32 actual);
 
-    /// @notice Decode a call-proof journal into its commitment and call outcomes.
+    /// @notice Decode a call-proof journal into its commitment and call outcomes, checking each
+    ///         call's segment table.
     /// @dev Rejects trailing bytes: `abi.decode` ignores them, so an extended tail would be
     ///      silently truncated. A tail extension is a deliberate joint edit with the Rust side.
+    ///      Also enforces the segment invariants: contiguous from 0, covering the whole calldata;
+    ///      every shown segment's `data` matches its declared `length` and `hash`; and a
+    ///      fully-shown call re-hashes to `callDataHash`.
     function decode(bytes memory journal) internal pure returns (Proof memory p) {
         if (journal.length < MIN_LENGTH) revert JournalTooShort(journal.length);
         bytes memory head = new bytes(96);
@@ -84,6 +131,68 @@ library CallProof {
         p.calls = abi.decode(tail, (CallResult[]));
         uint256 expected = 96 + abi.encode(p.calls).length;
         if (journal.length != expected) revert TrailingData(expected, journal.length);
+        for (uint256 i = 0; i < p.calls.length; i++) {
+            _validateCall(p.calls[i], i);
+        }
+    }
+
+    /// @dev Enforces the segment invariants of one call (see [`decode`]).
+    function _validateCall(CallResult memory c, uint256 callIndex) private pure {
+        uint256 cursor;
+        bool allShown = true;
+        for (uint256 i = 0; i < c.segments.length; i++) {
+            Segment memory s = c.segments[i];
+            if (s.offset != cursor) {
+                revert SegmentNotContiguous(callIndex, i, s.offset, uint64(cursor));
+            }
+            if (s.length == 0) revert SegmentEmpty(callIndex, i);
+            cursor += s.length;
+            if (s.data.length == 0) {
+                // kept in-proof: only the hash is committed
+                allShown = false;
+            } else {
+                if (s.data.length != s.length) {
+                    revert SegmentLengthMismatch(callIndex, i, s.length, s.data.length);
+                }
+                bytes32 actual = keccak256(s.data);
+                if (actual != s.hash) {
+                    revert SegmentHashMismatch(callIndex, i, s.hash, actual);
+                }
+            }
+        }
+        if (cursor != c.callDataLength) {
+            revert SegmentsLengthMismatch(callIndex, cursor, c.callDataLength);
+        }
+        // when nothing is hidden, the concatenation must be the whole calldata
+        if (allShown) {
+            bytes32 actual = keccak256(_concat(c));
+            if (actual != c.callDataHash) {
+                revert CallDataHashMismatch(callIndex, c.callDataHash, actual);
+            }
+        }
+    }
+
+    /// @dev Concatenates a call's shown segments into one buffer (used only for the fully-shown
+    ///      re-hash).
+    function _concat(CallResult memory c) private pure returns (bytes memory out) {
+        uint256 total;
+        for (uint256 i = 0; i < c.segments.length; i++) {
+            total += c.segments[i].data.length;
+        }
+        out = new bytes(total);
+        uint256 written;
+        for (uint256 i = 0; i < c.segments.length; i++) {
+            bytes memory d = c.segments[i].data;
+            uint256 len = d.length;
+            assembly {
+                let src := add(d, 32)
+                let dst := add(add(out, 32), written)
+                for { let j := 0 } lt(j, len) { j := add(j, 32) } {
+                    mstore(add(dst, j), mload(add(src, j)))
+                }
+            }
+            written += len;
+        }
     }
 
     /// @dev Copies `journal[96:]` into a fresh `bytes`.
@@ -115,6 +224,37 @@ library CallProof {
         }
         return (false, 0);
     }
+
+    /// @notice Find the first call to `target` whose segment `segmentIndex` hashes to
+    ///         `segmentHash`. Works whether the segment is shown or kept in-proof — both commit
+    ///         the hash.
+    /// @return found whether such a call is proven, and its index in `p.calls`.
+    function findSegmentCall(Proof memory p, address target, uint256 segmentIndex, bytes32 segmentHash)
+        internal
+        pure
+        returns (bool found, uint256 index)
+    {
+        for (uint256 i = 0; i < p.calls.length; i++) {
+            if (p.calls[i].target != target) continue;
+            if (segmentIndex >= p.calls[i].segments.length) continue;
+            if (p.calls[i].segments[segmentIndex].hash == segmentHash) return (true, i);
+        }
+        return (false, 0);
+    }
+
+    /// @notice The shown bytes of a call's segment, or empty when it is kept in-proof.
+    function segmentData(Proof memory p, uint256 callIndex, uint256 segmentIndex)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return p.calls[callIndex].segments[segmentIndex].data;
+    }
+
+    /// @notice How many segments a call has.
+    function segmentCount(Proof memory p, uint256 callIndex) internal pure returns (uint256) {
+        return p.calls[callIndex].segments.length;
+    }
 }
 
 /// @notice The receipt seam: prove that `journal` is exactly what a zkVM guest of `imageId`
@@ -135,10 +275,11 @@ contract CallProofVerifier {
 
     error InvalidJournalProof(bytes32 imageId);
     error InvalidCommitment(uint256 id, bytes32 digest);
-    error UnknownChain(uint256 chainId);
     error CallNotProven(address target, bytes32 callDataHash);
+    error SegmentCallNotProven(address target, uint256 segmentIndex, bytes32 segmentHash);
     error CallFailed(address target, bytes returnData);
     error ReturnDataMismatch(address target, bytes32 expected, bytes32 actual);
+    error SegmentNotShown(address target, uint256 segmentIndex);
 
     /// @notice The zkVM image ID whose receipts are accepted. Zero fails closed.
     bytes32 public immutable imageId;
@@ -151,6 +292,8 @@ contract CallProofVerifier {
     }
 
     /// @notice Authenticate the journal (receipt, then commitment) and decode its call results.
+    /// @dev Consumers that check several calls against one journal should call this once and use
+    ///      the [`CallProof`] library helpers, rather than paying for the receipt per call.
     function verifiedJournal(bytes calldata journal, bytes calldata seal)
         public
         view
@@ -179,14 +322,7 @@ contract CallProofVerifier {
         bytes32 returnDataHash
     ) external view returns (uint64 gasUsed) {
         CallProof.Proof memory p = verifiedJournal(journal, seal);
-        bytes32 callDataHash = keccak256(data);
-        (bool found, uint256 index) = p.findCall(target, callDataHash);
-        if (!found) revert CallNotProven(target, callDataHash);
-        CallProof.CallResult memory c = p.calls[index];
-        if (!c.success) revert CallFailed(target, c.returnData);
-        bytes32 actual = keccak256(c.returnData);
-        if (actual != returnDataHash) revert ReturnDataMismatch(target, returnDataHash, actual);
-        return c.gasUsed;
+        return _requireCallReturn(p, target, keccak256(data), returnDataHash);
     }
 
     /// @notice The single-call convenience: prove `data` on `target` returned `expectedReturn`
@@ -201,14 +337,84 @@ contract CallProofVerifier {
         bytes calldata expectedReturn
     ) external view returns (uint64 gasUsed) {
         CallProof.Proof memory p = verifiedJournal(journal, seal);
-        bytes32 callDataHash = keccak256(data);
+        return _requireCallReturn(p, target, keccak256(data), keccak256(expectedReturn));
+    }
+
+    /// @notice Does this journal prove that `target` was called with calldata whose segment
+    ///         `segmentIndex` hashes to `segmentHash`, that the call succeeded, and that it
+    ///         returned `returnDataHash`?
+    /// @dev This is the **segmented** requirement: the segment may be shown or kept in-proof —
+    ///      the hash binds either way. Use it for ERC-1271 style calls where the calldata head
+    ///      (selector + digest) is a segment and the signature is a hidden one.
+    function requireSegmentReturn(
+        bytes calldata journal,
+        bytes calldata seal,
+        address target,
+        uint256 segmentIndex,
+        bytes32 segmentHash,
+        bytes32 returnDataHash
+    ) external view returns (uint64 gasUsed) {
+        CallProof.Proof memory p = verifiedJournal(journal, seal);
+        return _requireSegmentReturn(p, target, segmentIndex, segmentHash, returnDataHash);
+    }
+
+    /// @notice Like [`requireSegmentReturn`], but the segment must be **shown** and equal to
+    ///         `expectedSegment`.
+    /// @dev Convenience for the ERC-1271 head: pass the expected `abi.encodeWithSelector(...)`
+    ///      bytes; the verifier checks the shown data against them (by hash + length).
+    function requireShownSegmentReturn(
+        bytes calldata journal,
+        bytes calldata seal,
+        address target,
+        uint256 segmentIndex,
+        bytes calldata expectedSegment,
+        bytes32 returnDataHash
+    ) external view returns (uint64 gasUsed) {
+        CallProof.Proof memory p = verifiedJournal(journal, seal);
+        bytes32 segmentHash = keccak256(expectedSegment);
+        uint64 used = _requireSegmentReturn(p, target, segmentIndex, segmentHash, returnDataHash);
+        (bool found, uint256 callIndex) =
+            p.findSegmentCall(target, segmentIndex, segmentHash);
+        if (!found) revert SegmentCallNotProven(target, segmentIndex, segmentHash);
+        bytes memory shown = p.segmentData(callIndex, segmentIndex);
+        if (shown.length == 0) revert SegmentNotShown(target, segmentIndex);
+        // the segment hash matched; a shown segment's data is checked by `decode` to hash to it
+        if (keccak256(shown) != segmentHash) revert SegmentNotShown(target, segmentIndex);
+        return used;
+    }
+
+    /// @dev The library-level segment requirement, for consumers that verify one journal once and
+    ///      then check many calls (`CallProofVerifier.verifiedJournal` + this).
+    function _requireSegmentReturn(
+        CallProof.Proof memory p,
+        address target,
+        uint256 segmentIndex,
+        bytes32 segmentHash,
+        bytes32 returnDataHash
+    ) internal pure returns (uint64 gasUsed) {
+        (bool found, uint256 callIndex) = p.findSegmentCall(target, segmentIndex, segmentHash);
+        if (!found) revert SegmentCallNotProven(target, segmentIndex, segmentHash);
+        CallProof.CallResult memory c = p.calls[callIndex];
+        if (!c.success) revert CallFailed(target, c.returnData);
+        bytes32 actual = keccak256(c.returnData);
+        if (actual != returnDataHash) {
+            revert ReturnDataMismatch(target, returnDataHash, actual);
+        }
+        return c.gasUsed;
+    }
+
+    function _requireCallReturn(
+        CallProof.Proof memory p,
+        address target,
+        bytes32 callDataHash,
+        bytes32 returnDataHash
+    ) internal pure returns (uint64 gasUsed) {
         (bool found, uint256 index) = p.findCall(target, callDataHash);
         if (!found) revert CallNotProven(target, callDataHash);
         CallProof.CallResult memory c = p.calls[index];
         if (!c.success) revert CallFailed(target, c.returnData);
         bytes32 actual = keccak256(c.returnData);
-        bytes32 expected = keccak256(expectedReturn);
-        if (actual != expected) revert ReturnDataMismatch(target, expected, actual);
+        if (actual != returnDataHash) revert ReturnDataMismatch(target, returnDataHash, actual);
         return c.gasUsed;
     }
 }

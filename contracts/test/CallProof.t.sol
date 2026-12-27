@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 
 import {CallProof} from "../src/CallProof.sol";
 import {CallProofVerifier, ICallProofReceiptValidator} from "../src/CallProof.sol";
-import {Steel} from "../src/Steel.sol";
+import {ChainSpec, Steel} from "../src/Steel.sol";
 
 contract StubReceipts is ICallProofReceiptValidator {
     bytes32 public expectedImage;
@@ -25,46 +25,92 @@ contract CallProofTest is Test {
     CallProofVerifier internal verifier;
     address internal target = address(0xAaAa);
 
+    bytes32 internal constant MAGIC = bytes4(0x1626ba7e);
+    address internal signer = address(0x516E);
+
+    uint256 internal targetBlock;
+
     function setUp() public {
+        vm.chainId(ChainSpec.STEEL_TEST_PRAGUE_CHAIN_ID);
+        // forge's block 0 has no hash; roll forward so a recent blockhash exists
+        vm.roll(20);
+        targetBlock = block.number - 5;
         receipts = new StubReceipts();
         verifier = new CallProofVerifier(receipts, bytes32(uint256(1)));
     }
 
     /// Build a journal: a real 96-byte commitment (the current block) plus the encoded calls.
     function _journal(CallProof.CallResult[] memory calls) internal view returns (bytes memory) {
-        bytes memory commitment = abi.encode(Steel.Commitment({
-            id: uint256(block.number),
-            digest: blockhash(block.number - 1),
-            configID: bytes32(0)
-        }));
+        bytes memory commitment = abi.encode(
+            Steel.Commitment({
+                id: targetBlock,
+                digest: blockhash(targetBlock),
+                configID: ChainSpec.configID()
+            })
+        );
         return abi.encodePacked(commitment, abi.encode(calls));
     }
 
+    /// A one-segment call with the whole calldata shown.
     function _oneCall(bytes32 callDataHash, bool success, bytes memory ret)
         internal
         view
         returns (CallProof.CallResult[] memory)
     {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({
+            offset: 0,
+            length: 4,
+            hash: callDataHash,
+            data: hex"deadbeef"
+        });
         CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
         calls[0] = CallProof.CallResult({
             target: target,
             callDataHash: callDataHash,
+            callDataLength: 4,
             gasLimit: 100_000_000,
             gasUsed: 21_000,
             success: success,
-            returnData: ret
+            returnData: ret,
+            segments: segs
+        });
+        return calls;
+    }
+
+    /// A hidden-only call: one segment with data empty, hash committed.
+    function _hiddenCall(bytes32 callDataHash, uint64 len, bool success, bytes memory ret)
+        internal
+        view
+        returns (CallProof.CallResult[] memory)
+    {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: len, hash: callDataHash, data: hex""});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: callDataHash,
+            callDataLength: len,
+            gasLimit: 100_000_000,
+            gasUsed: 21_000,
+            success: success,
+            returnData: ret,
+            segments: segs
         });
         return calls;
     }
 
     function test_decode_roundtrip() public view {
-        CallProof.CallResult[] memory calls = _oneCall(bytes32(uint256(7)), true, hex"deadbeef");
+        bytes32 h = keccak256(hex"deadbeef");
+        CallProof.CallResult[] memory calls = _oneCall(h, true, hex"deadbeef");
         CallProof.Proof memory p = CallProof.decode(_journal(calls));
         assertEq(p.calls.length, 1);
         assertEq(p.calls[0].target, target);
         assertEq(p.calls[0].gasLimit, 100_000_000);
         assertTrue(p.calls[0].success);
         assertEq(p.calls[0].returnData, hex"deadbeef");
+        assertEq(p.calls[0].segments.length, 1);
+        assertEq(p.calls[0].segments[0].data, hex"deadbeef");
     }
 
     function test_decode_rejectsTrailingData() public {
@@ -80,8 +126,332 @@ contract CallProofTest is Test {
         this.decodeExternal(j);
     }
 
+    /// --- segment invariants -------------------------------------------------------------
+
+    function test_decode_rejectsNonContiguousSegments() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](2);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex""});
+        segs[1] = CallProof.Segment({offset: 8, length: 4, hash: keccak256(hex"bbbb"), data: hex""});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(hex"aaaabbbb"),
+            callDataLength: 12,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_journal(calls));
+    }
+
+    function test_decode_rejectsSegmentLengthMismatch() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        // declared length 8, actual shown data 4
+        segs[0] = CallProof.Segment({offset: 0, length: 8, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(hex"aaaa"),
+            callDataLength: 8,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_journal(calls));
+    }
+
+    function test_decode_rejectsShownHashMismatch() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({
+            offset: 0,
+            length: 4,
+            hash: keccak256(hex"ffff"), // wrong
+            data: hex"aaaa"
+        });
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(hex"aaaa"),
+            callDataLength: 4,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_journal(calls));
+    }
+
+    function test_decode_rejectsLengthCoversNotCalldata() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(hex"aaaa"),
+            callDataLength: 8, // segments cover only 4
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_journal(calls));
+    }
+
+    function test_decode_rejectsFullyShownCallDataHashMismatch() public {
+        CallProof.Segment[] memory segs = new CallProof.Segment[](1);
+        segs[0] = CallProof.Segment({offset: 0, length: 4, hash: keccak256(hex"aaaa"), data: hex"aaaa"});
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: target,
+            callDataHash: keccak256(hex"bbbb"), // wrong (shown data is aaaa)
+            callDataLength: 4,
+            gasLimit: 1,
+            gasUsed: 1,
+            success: true,
+            returnData: hex"",
+            segments: segs
+        });
+        vm.expectRevert();
+        this.decodeExternal(_journal(calls));
+    }
+
+    /// A hidden segment is not length-checked against declared data (data is empty), and a call
+    /// with any hidden segment is NOT re-hashed against callDataHash — the receipt binds both.
+    function test_decode_acceptsHiddenSegment() public view {
+        bytes32 callDataHash = keccak256(hex"decafbad");
+        CallProof.CallResult[] memory calls = _hiddenCall(callDataHash, 4, true, hex"");
+        CallProof.Proof memory p = CallProof.decode(_journal(calls));
+        assertEq(p.calls[0].segments.length, 1);
+        assertEq(p.calls[0].segments[0].data.length, 0);
+        assertEq(p.calls[0].segments[0].hash, callDataHash);
+    }
+
+    /// --- segmented verification: the ERC-1271 signature aggregation case -----------------
+
+    /// `isValidSignature(bytes32 digest, bytes signature)`: segment 0 is the shown head
+    /// (selector + digest), segment 1 is the hidden signature (kept in-proof), and the call
+    /// returns the ERC-1271 magic value.
+    function _erc1271Journal() internal view returns (bytes memory journal, bytes32 headHash) {
+        bytes32 digest = keccak256("message-to-sign");
+        bytes memory head = abi.encodePacked(bytes4(0x1626ba7e), digest); // selector + digest
+        bytes memory sig = new bytes(300);
+        for (uint256 i = 0; i < sig.length; i++) {
+            sig[i] = bytes1(uint8(i));
+        }
+        headHash = keccak256(head);
+        bytes32 sigHash = keccak256(sig);
+        bytes32 wholeHash = keccak256(abi.encodePacked(head, sig));
+
+        CallProof.Segment[] memory segs = new CallProof.Segment[](2);
+        segs[0] = CallProof.Segment({
+            offset: 0,
+            length: uint64(head.length),
+            hash: headHash,
+            data: head
+        });
+        segs[1] = CallProof.Segment({
+            offset: uint64(head.length),
+            length: uint64(sig.length),
+            hash: sigHash,
+            data: hex"" // hidden
+        });
+
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](1);
+        calls[0] = CallProof.CallResult({
+            target: signer,
+            callDataHash: wholeHash,
+            callDataLength: uint64(head.length + sig.length),
+            gasLimit: 100_000_000,
+            gasUsed: 81_891,
+            success: true,
+            returnData: abi.encodePacked(MAGIC),
+            segments: segs
+        });
+        return (_journal(calls), headHash);
+    }
+
+    function test_erc1271_segmentReturn_hiddenSignature() public {
+        (bytes memory journal, bytes32 headHash) = _erc1271Journal();
+        receipts.setAllow(bytes32(uint256(1)), true);
+        uint64 used = verifier.requireSegmentReturn(
+            journal,
+            hex"",
+            signer,
+            0,
+            headHash,
+            keccak256(abi.encodePacked(MAGIC))
+        );
+        assertEq(used, 81_891);
+    }
+
+    function test_erc1271_shownSegmentReturn() public {
+        (bytes memory journal, bytes32 headHashUnused) = _erc1271Journal();
+        headHashUnused;
+        bytes memory head = abi.encodePacked(bytes4(0x1626ba7e), keccak256("message-to-sign"));
+        receipts.setAllow(bytes32(uint256(1)), true);
+        uint64 used = verifier.requireShownSegmentReturn(
+            journal,
+            hex"",
+            signer,
+            0,
+            head,
+            keccak256(abi.encodePacked(MAGIC))
+        );
+        assertEq(used, 81_891);
+    }
+
+    /// The hidden signature is never shown, yet the segment hash still finds the call.
+    function test_erc1271_hiddenSegmentStillFindable() public {
+        (bytes memory journal, bytes32 headHash) = _erc1271Journal();
+        receipts.setAllow(bytes32(uint256(1)), true);
+        CallProof.Proof memory p = verifier.verifiedJournal(journal, hex"");
+        assertEq(p.calls[0].segments.length, 2);
+        // the hidden segment's data is empty, but its hash is committed
+        assertEq(p.calls[0].segments[1].data.length, 0);
+        bytes32 sigHash = keccak256(abi.encodePacked(_sigBytes()));
+        assertEq(p.calls[0].segments[1].hash, sigHash);
+        (bool found,) = CallProof.findSegmentCall(p, signer, 0, headHash);
+        assertTrue(found, "head segment must be findable");
+    }
+
+    /// A hidden segment cannot be required as a *shown* segment.
+    function test_erc1271_hiddenSegmentNotShown() public {
+        (bytes memory journal, bytes32 headHashUnused) = _erc1271Journal();
+        headHashUnused;
+        receipts.setAllow(bytes32(uint256(1)), true);
+        bytes memory sig = _sigBytes();
+        vm.expectRevert();
+        verifier.requireShownSegmentReturn(
+            journal, hex"", signer, 1, sig, keccak256(abi.encodePacked(MAGIC))
+        );
+    }
+
+    function test_erc1271_wrongMagicFails() public {
+        (bytes memory journal, bytes32 headHash) = _erc1271Journal();
+        receipts.setAllow(bytes32(uint256(1)), true);
+        vm.expectRevert();
+        verifier.requireSegmentReturn(
+            journal, hex"", signer, 0, headHash, keccak256(abi.encodePacked(bytes4(0xffffffff)))
+        );
+    }
+
+    /// A receipt that rejects makes the whole journal unusable (receipt-first).
+    function test_erc1271_receiptMustAllow() public {
+        (bytes memory journal, bytes32 headHash) = _erc1271Journal();
+        // allow not set → verifyJournal returns false
+        vm.expectRevert();
+        verifier.requireSegmentReturn(
+            journal, hex"", signer, 0, headHash, keccak256(abi.encodePacked(MAGIC))
+        );
+    }
+
     /// External entry so reverts surface at the cheatcode's call depth.
     function decodeExternal(bytes calldata journal) external pure returns (CallProof.Proof memory) {
         return CallProof.decode(journal);
+    }
+
+    function _sigBytes() internal pure returns (bytes memory sig) {
+        sig = new bytes(300);
+        for (uint256 i = 0; i < sig.length; i++) {
+            sig[i] = bytes1(uint8(i));
+        }
+    }
+
+    /// Cross-language ABI pin: this journal is produced by the Rust `steel_callproof::journal`
+    /// (see `crates/steel-callproof/tests/segments.rs::cross_language_vector_hex`) for a
+    /// segmented ERC-1271-shaped call (selector shown, 32-byte argument hidden), and must decode
+    /// here with the exact same segment table. If the Rust or Solidity struct layout drifts,
+    /// this fails.
+    function test_CrossLanguage_SegmentedJournalDecodes() public pure {
+        bytes memory journal = hex"000000000000000000000000000000000000000000000000000000000000000722222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000020000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa92d0f64821bb7f3774e882005313b1961071478cabfd13a3646690cba3d9ea1400000000000000000000000000000000000000000000000000000000000000240000000000000000000000000000000000000000000000000000000005f5e100000000000000000000000000000000000000000000000000000000000000520800000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f2ceb9868ddc0e836fcf6e24a4c736ba1c04bb780b47c48c0d73f66b475fb766000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000041626ba7e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000020b569321de72d0af89c2fb48a484de3fc9343f31600ae1f3e13d633cb48cbf81600000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000";
+        CallProof.Proof memory p = CallProof.decode(journal);
+        assertEq(p.calls.length, 1);
+        assertEq(p.calls[0].target, address(0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa));
+        assertEq(p.calls[0].callDataLength, 36);
+        assertEq(p.calls[0].gasLimit, 100_000_000);
+        assertEq(p.calls[0].gasUsed, 21_000);
+        assertTrue(p.calls[0].success);
+        assertEq(p.calls[0].returnData, hex"1626ba7e");
+        assertEq(p.calls[0].segments.length, 2);
+        // shown selector
+        assertEq(p.calls[0].segments[0].offset, 0);
+        assertEq(p.calls[0].segments[0].length, 4);
+        assertEq(p.calls[0].segments[0].data, hex"1626ba7e");
+        // hidden argument: data empty, hash committed, contiguous at offset 4
+        assertEq(p.calls[0].segments[1].offset, 4);
+        assertEq(p.calls[0].segments[1].length, 32);
+        assertEq(p.calls[0].segments[1].data.length, 0);
+        assertEq(p.calls[0].segments[1].hash, keccak256(bytes.concat(bytes32(uint256(0x1111111111111111111111111111111111111111111111111111111111111111)))));
+    }
+
+    /// Aggregation: one journal holds N ERC-1271 verifications, each with its signature hidden.
+    /// One receipt authenticates all of them; two shown heads are enough to query each.
+    function test_erc1271_aggregatesSeveralHiddenSignatures() public {
+        bytes32 digest = keccak256("batch message");
+        bytes memory head = abi.encodePacked(bytes4(0x1626ba7e), digest);
+        bytes32 headHash = keccak256(head);
+        uint64 headLen = uint64(head.length);
+
+        CallProof.CallResult[] memory calls = new CallProof.CallResult[](3);
+        for (uint256 n = 0; n < 3; n++) {
+            bytes memory sig = new bytes(200 + n * 50); // different signature sizes
+            for (uint256 i = 0; i < sig.length; i++) {
+                sig[i] = bytes1(uint8(i + n));
+            }
+            CallProof.Segment[] memory segs = new CallProof.Segment[](2);
+            segs[0] = CallProof.Segment({offset: 0, length: headLen, hash: headHash, data: head});
+            segs[1] = CallProof.Segment({
+                offset: headLen,
+                length: uint64(sig.length),
+                hash: keccak256(sig),
+                data: hex""
+            });
+            calls[n] = CallProof.CallResult({
+                target: address(uint160(0x1000 + n)),
+                callDataHash: keccak256(abi.encodePacked(head, sig)),
+                callDataLength: headLen + uint64(sig.length),
+                gasLimit: 100_000_000,
+                gasUsed: 81_891,
+                success: true,
+                returnData: abi.encodePacked(MAGIC),
+                segments: segs
+            });
+        }
+        bytes memory journal = _journal(calls);
+        receipts.setAllow(bytes32(uint256(1)), true);
+        bytes32 magicHash = keccak256(abi.encodePacked(MAGIC));
+        for (uint256 n = 0; n < 3; n++) {
+            uint64 used = verifier.requireShownSegmentReturn(
+                journal, hex"", address(uint160(0x1000 + n)), 0, head, magicHash
+            );
+            assertEq(used, 81_891);
+        }
+        // the journal decodes with every signature hidden
+        CallProof.Proof memory p = verifier.verifiedJournal(journal, hex"");
+        assertEq(p.calls.length, 3);
+        for (uint256 n = 0; n < 3; n++) {
+            assertEq(p.calls[n].segments[1].data.length, 0);
+        }
+    }
+
+    /// A call whose only segment is hidden can still be matched by its segment hash.
+    function test_hiddenOnlyCallMatchesBySegmentHash() public {
+        bytes32 whole = keccak256(hex"decafbad");
+        CallProof.CallResult[] memory calls = _hiddenCall(whole, 4, true, abi.encodePacked(MAGIC));
+        bytes memory journal = _journal(calls);
+        receipts.setAllow(bytes32(uint256(1)), true);
+        verifier.requireSegmentReturn(
+            journal, hex"", target, 0, whole, keccak256(abi.encodePacked(MAGIC))
+        );
     }
 }

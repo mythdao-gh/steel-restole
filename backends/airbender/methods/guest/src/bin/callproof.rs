@@ -24,7 +24,7 @@
 #![no_main]
 
 use steel_airbender_core::init;
-use steel_callproof::{CallOutcome, CallProofRequest, call_proof, journal};
+use steel_callproof::{call_proof, journal, CallOutcome, CallProofRequest};
 
 #[airbender::main]
 fn main() -> [u32; 8] {
