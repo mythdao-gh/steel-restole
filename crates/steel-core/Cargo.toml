@@ -26,6 +26,10 @@ alloy-sol-types = { workspace = true }
 alloy-trie = { workspace = true, features = ["serde"] }
 anyhow = { workspace = true }
 bincode = { workspace = true }
+ark-bls12-381 = { version = "0.5", default-features = false, features = ["curve"], optional = true }
+ark-ec = { version = "0.5", default-features = false, optional = true }
+ark-ff = { version = "0.5", default-features = false, optional = true }
+ark-serialize = { version = "0.5", default-features = false, optional = true }
 context_deserialize = { workspace = true, optional = true }
 delegate = { workspace = true }
 enumn = { workspace = true }
@@ -55,6 +59,8 @@ test-log = { workspace = true }
 default = ["codec-cbor"]
 codec-cbor = ["dep:ciborium"]
 codec-postcard = ["dep:postcard"]
+# BLS12-381 aggregate verification for light-client sync-committee signatures.
+bls = ["dep:ark-bls12-381", "dep:ark-ec", "dep:ark-ff", "dep:ark-serialize"]
 # Host-side tooling (RPC preflight, oracle host, beacon client). Implies `std`.
 host = [
     "std",

@@ -309,3 +309,27 @@ cargo test -p steel-conformance
 # 4. on-chain: recorded journals drive Steel.sol
 cd contracts && forge test
 ```
+
+---
+
+## Backend 4: SP1 (prefetched oracle, no hook)
+
+SP1's guest input is a **pre-filled buffer** (`SP1Stdin`): the guest reads (`sp1_zkvm::io::read` /
+`read_vec`), and there is no guest->host callback the way risc0's `send_recv_slice` or Ziren's
+runtime hook provides. (SP1 v6.10 exposes a `HookRegistry` on its executor context, but the
+executor in that release does not dispatch custom file descriptors, so a hook cannot carry the
+steel oracle.)
+
+SP1 therefore runs the oracle protocol **pre-fetched** (`backends/sp1`):
+
+1. **preflight (host)** - `steel-sp1-host`'s `RecordingTransport` answers queries with an
+   in-process `EthOracle` (the same `handle_query` the other backends use) and records every
+   encoded `OracleResponse` in query order. Run the app's code once natively against it.
+2. **stdin** - write `count: u32` then `count` x `write_vec(response)` into `SP1Stdin`, then the
+   app's own input.
+3. **guest** - `steel-sp1-core::read_prefetched()` reads the list; `Sp1PrefetchedTransport` hands
+   the responses out in order, one per `roundtrip`. The guest validates every proof as on the other
+   backends (the transport is a fetch channel, never a trust boundary).
+
+Guest binaries mirror risc0's (`callproof`, `blobgit`, `conformance`); the journal commit is
+`sp1_zkvm::io::commit_slice(&journal)` -> SP1 public values.

@@ -54,6 +54,7 @@ pub mod event;
 pub mod history;
 #[cfg(feature = "host")]
 pub mod host;
+pub mod lightclient;
 mod merkle;
 mod mpt;
 pub mod oracle;
@@ -399,6 +400,10 @@ pub enum CommitmentVersion {
     Beacon = 1,
     /// Version 2: Commitment to a beacon block root indexed by its slot.
     Consensus = 2,
+    /// Version 3: Commitment to a beacon block root attested by a light-client chain from a
+    /// pinned anchor (validated in-proof, not against BLOCKHASH/EIP-4788). The commitment's
+    /// digest is the target beacon block root.
+    LightClient = 3,
 }
 
 impl Commitment {

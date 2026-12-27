@@ -1,0 +1,12 @@
+[package]
+name = "steel-sp1-host"
+description = "SP1 host harness for steel-core: native preflight recording transport for the state oracle."
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+steel-core = { workspace = true, features = ["host", "codec-cbor"] }
+alloy = { workspace = true, features = ["std", "reqwest", "essentials"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+anyhow = { workspace = true }

@@ -43,6 +43,10 @@ library Steel {
     /// @dev Error selector: 0x13d71698
     error ConsensusSlotCommitmentNotSupported();
 
+    /// @notice A light-client (version 3) commitment cannot be validated by this function: it needs
+    ///         the pinned anchor root. Use `LightClient.validateCommitment(commitment, anchor)`.
+    error LightClientCommitmentNeedsAnchor();
+
     /// @notice The config ID (i.e. chain spec digest) does not match the expected value.
     /// @dev Error selector: 0xa7e6de3e
     error InvalidConfigID(bytes32 expected, bytes32 received);
@@ -73,6 +77,11 @@ library Steel {
         } else if (version == 2) {
             // Stateless SteelVerifier does not support consensus slot commitments.
             revert ConsensusSlotCommitmentNotSupported();
+        } else if (version == 3) {
+            // Version 3 is a light-client-attested beacon block root: it cannot be checked against
+            // BLOCKHASH or the EIP-4788 contract. Consumers validate it with
+            // `validateLightClientCommitment(commitment, anchor)` instead (see LightClient.sol).
+            revert LightClientCommitmentNeedsAnchor();
         } else {
             revert InvalidCommitmentVersion(version);
         }
@@ -97,6 +106,26 @@ library Steel {
     /// @return True if the block's block root matches the block root, false otherwise.
     function validateBeaconCommitment(uint256 timestamp, bytes32 blockRoot) internal view returns (bool) {
         return blockRoot == Beacon.parentBlockRoot(timestamp);
+    }
+
+    /// @notice Validate a **light-client** (version 3) commitment against a pinned anchor root.
+    /// @param commitment the commitment to validate (its digest is the target beacon block root)
+    /// @param anchor     the pinned, trusted beacon block root the proof chain starts from
+    /// @return True if the commitment is version 3 with the right configID and its digest matches
+    ///         the anchor; the caller is responsible for having verified the chain from the anchor
+    ///         to the digest (LightClient.sol's registry does that with the anchored updates).
+    function validateLightClientCommitment(Commitment memory commitment, bytes32 anchor)
+        internal
+        view
+        returns (bool)
+    {
+        if (commitment.configID != ChainSpec.configID()) {
+            revert InvalidConfigID(ChainSpec.configID(), commitment.configID);
+        }
+        (uint240 claimID, uint16 version) = Encoding.decodeVersionedID(commitment.id);
+        if (version != 3) revert InvalidCommitmentVersion(version);
+        claimID;
+        return commitment.digest == anchor;
     }
 }
 

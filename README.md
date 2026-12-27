@@ -20,6 +20,7 @@ crates/steel-*/          each is a reusable service (not an example); see the cr
 backends/risc0/         risc0 backend (stable toolchain, in the root workspace)
 backends/ziren/         Ziren (zkMIPS) backend (separate workspace, nightly)
 backends/airbender/     Airbender (RISC-V) backend (separate workspace, nightly)
+backends/sp1/           SP1 backend (separate workspace; prefetched oracle protocol)
 conformance/            pinned fixture set + expected 96-byte journals
 contracts/              Steel.sol + CallProof.sol + Foundry tests (Base configIDs; see VENDORED.md)
 PORTING.md              the backend plug-in contract ("how to plug in a new zkVM")

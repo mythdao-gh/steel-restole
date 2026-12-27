@@ -103,6 +103,14 @@ impl<'a, F: EvmFactory> SteelVerifier<&'a GuestEvmEnv<F>> {
                 let beacon_root = BeaconRootsContract::new(self.env).call(id);
                 assert_eq!(beacon_root, commitment.digest, "Invalid beacon root");
             }
+            Some(CommitmentVersion::LightClient) => {
+                // A LightClient commitment (version 3) is attested by the light-client chain
+                // *inside the proof* (see `crate::lightclient`), not by on-chain BLOCKHASH or the
+                // EIP-4788 beacon-roots contract. The guest verifies the chain itself, so there is
+                // nothing for the in-guest SteelVerifier to check against chain state; the on-chain
+                // verifier compares the commitment's digest against its pinned anchor instead.
+                // Keep the configID check (done above) — that binds the chain spec.
+            }
             _ => {
                 unimplemented!("Unsupported version: {:x}", version_code)
             }

@@ -32,6 +32,14 @@ contract SteelVerifier {
     {
         return Steel.validateCommitmentWithConfig(commitment, configID);
     }
+
+    function validateLightClientCommitment(Steel.Commitment memory commitment, bytes32 anchor)
+        external
+        view
+        returns (bool)
+    {
+        return Steel.validateLightClientCommitment(commitment, anchor);
+    }
 }
 
 contract SteelTest is Test {
@@ -219,15 +227,46 @@ contract SteelTest is Test {
         verifier.validateCommitment(c);
     }
 
-    function test_ValidateCommitment_V3_Reverts_InvalidCommitmentVersion() public {
+    /// Version 3 is a light-client commitment: it cannot be checked against BLOCKHASH or the
+    /// EIP-4788 contract, so the ordinary validator rejects it and points at LightClient.sol.
+    function test_ValidateCommitment_V3_Reverts_LightClientNeedsAnchor() public {
         uint240 claimID = 1000;
         Steel.Commitment memory c = createCommitment(
             claimID,
-            3, // Any version > 2 not explicitly handled
+            3,
             keccak256(abi.encodePacked("any_digest_v3"))
         );
-        vm.expectRevert(abi.encodeWithSelector(Steel.InvalidCommitmentVersion.selector, 3));
+        vm.expectRevert(Steel.LightClientCommitmentNeedsAnchor.selector);
         verifier.validateCommitment(c);
+    }
+
+    /// Version 4 (unknown) still reverts InvalidCommitmentVersion.
+    function test_ValidateCommitment_V4_Reverts_InvalidCommitmentVersion() public {
+        uint240 claimID = 1000;
+        Steel.Commitment memory c = createCommitment(
+            claimID,
+            4,
+            keccak256(abi.encodePacked("any_digest_v4"))
+        );
+        vm.expectRevert(abi.encodeWithSelector(Steel.InvalidCommitmentVersion.selector, 4));
+        verifier.validateCommitment(c);
+    }
+
+    /// validateLightClientCommitment: a version-3 commitment validates against its anchor.
+    function test_validateLightClientCommitment_matchesAnchor() public view {
+        uint240 claimID = 42;
+        bytes32 anchor = keccak256("beacon-root");
+        Steel.Commitment memory c = createCommitment(claimID, 3, anchor);
+        assertTrue(verifier.validateLightClientCommitment(c, anchor));
+        assertFalse(verifier.validateLightClientCommitment(c, keccak256("other")));
+    }
+
+    /// A non-version-3 commitment is refused by validateLightClientCommitment.
+    function test_validateLightClientCommitment_rejectsOtherVersions() public {
+        bytes32 anchor = keccak256("beacon-root");
+        Steel.Commitment memory c = createCommitment(7, 1, anchor);
+        vm.expectRevert();
+        verifier.validateLightClientCommitment(c, anchor);
     }
 
     // --- conformance fixtures -------------------------------------------------
