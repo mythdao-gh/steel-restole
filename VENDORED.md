@@ -150,8 +150,8 @@ governance structures, `Initializable7201`, `IGovernanceAuthority`, `AuthVote`,
 `Committee`, `GovernanceExecutor`.
 
 - **Submodule**: `lib/governance` -> `https://github.com/mythdao-gh/governance`.
-- **Pinned commit**: `a66909fee1027e53ab7b41ac2511cc9f9185af10`
-  (`main`, "standalone: forge-std as a submodule at lib/forge-std").
+- **Pinned commit**: `14105933cc78fec5df00353d79aa132a60d13428`
+  (`main`; repo hygiene only vs the split — untracked forge build output).
 - **Remapping**: `governance/=../lib/governance/src/` (`contracts/foundry.toml`).
 - **Normative spec**: `lib/governance/spec/SPEC-governance.md`.
 - **Used by**: `BatchHard` (a core behind a `GovernedProxy` over the `MultiBeacon`

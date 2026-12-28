@@ -174,5 +174,5 @@ Implemented and green: 82 Foundry tests (25 BatchHard, 7 LightClient, 45 CallPro
 
 G-8 (governance link wave): `BatchHard` is a core behind a `GovernedProxy` over the shared
 `MultiBeacon` (`steel.BatchHard` = id 0). The governance package is the pinned git submodule `lib/governance`
-(`https://github.com/mythdao-gh/governance` @ `a66909f`); the foundry remapping is
+(`https://github.com/mythdao-gh/governance` @ `1410593`); the foundry remapping is
 `governance/=../lib/governance/src/`.
