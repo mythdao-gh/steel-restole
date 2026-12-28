@@ -4,9 +4,11 @@ Two related additions, planned only (nothing implemented):
 
 1. **Nested proof chaining**: a zkVM guest verifies a Steel commitment *inside* the proof, so one
    outer proof carries "this block's state was read, and here is the proof that the block is
-   canonical". The motivating instance is **a SpeakUp proof verified inside a Ziren VM** (and the
-   reverse: Steel commitment verification inside SpeakUp's verifier, where a *publicly verifiable*
-   inner proof can be checked by an interactive VOLE verifier).
+   canonical". The motivating instance is **a SpeakUp proof verified inside a Ziren VM**: the
+   SpeakUp *verifier* is run inside a zkVM, its designated-verifier secret (`Δ`, plus the VOLE
+   transcript) is a private witness, and the zkVM's own verifier only checks the zkVM proof —
+   turning an interactive, designated-verifier SpeakUp acceptance into a publicly verifiable
+   statement (§2.4).
 2. **PSE SpeakUp research**: what SpeakUp is, what a SpeakUp "proof" actually is (interactive,
    VOLE-based, designated-verifier, linearly verified), and what it means for steel-restole — both
    as a research target and as a potential fifth backend (wasm32 guest, verifier is a party, not
@@ -82,15 +84,17 @@ addresses) pay private-trace cost, which is the price of privacy and the point o
 The other direction: a Steel proof whose statement includes "a SpeakUp proof verified". This is
 the harder direction because SpeakUp is **interactive and designated-verifier**, so "verifying a
 SpeakUp proof inside a Ziren/risc0 guest" is not "check a seal" — it is "re-run the *verifier
-party's* half of the VOLE protocol inside another zkVM", which is where §3's nested-proof design
-has to be concrete about what is checkable.
+party's* half of the VOLE protocol inside another zkVM". The design that makes that sound and
+useful is in §2.4: **run the SpeakUp verifier inside the zkVM, with its designated-verifier
+secret hidden as a private witness**; the zkVM verifier then just checks the zkVM proof, and the
+statement becomes publicly verifiable without ever revealing the secret.
 
 ### 1.3 What a "SpeakUp proof" is, concretely, for integration purposes
 
 | aspect | SpeakUp | consequence for us |
 | --- | --- | --- |
-| proof object | none (a transcript; verification state is the verifier's `Delta` + `Key`s) | there is no "seal" to put in a journal; a chain must carry the verifier's *transcript* or re-derive it |
-| verifier | an online party | "verify in another VM" means running the verifier algorithm in that VM |
+| proof object | none (a transcript; verification state is the verifier's `Delta` + `Key`s) | there is no "seal" to put in a journal; a chain carries the *transcript* and re-runs the verifier (§2.4) |
+| verifier | an online party holding `Delta` | **run the verifier inside a zkVM with `Delta` as a private witness**; the zkVM proof is the publicly verifiable object (§2.4) |
 | soundness | statistical (VOLE MACs, `λ = 128`) | not post-quantum-problematic, but the *transcript* is large |
 | public output | only what the guest `reveal`s | the revealed bytes are the "journal" |
 | guest target | `wasm32-unknown-unknown` | Steel would need a `wasm32` build path (see §3.4) |
@@ -160,7 +164,7 @@ Two things make this trait the right seam rather than a per-backend hack:
 | Ziren | `zkm_zkvm::lib::verify::verify_zkm_proof(vk_words, pv_digest)` (deferred proofs) | **native**: folds `(vkhash, pv_digest)` into `DEFERRED_PROOFS_DIGEST`; the recursion layer checks each carried proof. Already used by `eth/utils/attest/rust/attest-ziren-guest` (two inner proofs, batch digest, 409k instructions). |
 | SP1 | `sp1_zkvm::syscalls::syscall_verify_sp1_proof(vk_digest, pv_digest)` (`VERIFY_SP1_PROOF` ecall) | **native**: updates `DEFERRED_PROOFS_DIGEST` with `p2_hash(prev ‖ vk ‖ pv)`; the recursion layer checks it. Same shape as Ziren. |
 | Airbender | needs checking | Airbender has proof recursion in its SDK; whether the *guest* has a verify syscall (or the host injects the inner proof verification as a query) is an open question — see OQ-3. |
-| SpeakUp | **no guest syscall** — the verifier is a *party* | See §3: the "proof" is a transcript, so the inner check is either (a) re-running the verifier party's half inside a *publicly verifiable* VM, or (b) having the prover reveal the verifier's `Delta`/`Key`s (breaks privacy and still needs the transcript). Either is a research question, not a syscall. |
+| SpeakUp | **no guest syscall** — the verifier is a *party* | See §2.4: run the SpeakUp verifier *inside* a zkVM with `Δ` and the VOLE transcript as **private witness**, so the prover is the only entity that knows the designated-verifier secret and the zkVM's verifier just checks the zkVM proof. Not a syscall; a verifier-in-witness guest. |
 
 So for the three publicly-verifiable backends, nested chaining is **mostly already in the VM** and
 the work is a thin adapter + the composition semantics. That is the good news: the "verify a Steel
@@ -171,7 +175,7 @@ outer guest:
   for each inner (program_id, journal):
       inner_verifier.verify(program_id, proof)        // one syscall
       let c = Commitment::from_journal(journal)       // decode, shared
-      SteelVerifier::new(&env).verify(&c)             // or the light-client chain, §2.4
+      SteelVerifier::new(&env).verify(&c)             // or the light-client chain (lightclient module)
   ...apply the outer Steel state reads, commit the outer journal...
 ```
 
@@ -230,43 +234,89 @@ existing receipt-authenticates-journal rule (`PORTING.md` "Authenticating a jour
 No new Solidity verifier is needed if we keep the journal to the existing 96 bytes + a tail —
 but a new `Steel.sol` branch *is* needed if we introduce `CommitmentVersion::Chained = 4`.
 
-### 2.4 The SpeakUp-in-Ziren instance (the user's example)
+### 2.4 The SpeakUp-in-Ziren instance — the zkVM-run verifier
 
-The concrete case asked for: **a SpeakUp proof verified in a Ziren VM** — i.e. the Ziren guest is
-the outer proof, and it must verify a SpeakUp proof. Because SpeakUp's proof is an *interactive
-transcript with a designated verifier* (no NIZK, no seal), verifying it in Ziren means one of:
+**The idea (for any consumer of this pattern):** run the SpeakUp *verifier* inside a zkVM, with
+the designated-verifier secret (`Δ`) and the VOLE transcript as **private witness**. The prover is
+then the only entity that knows the designated-verifier secret, and the outer zkVM's verifier
+**just checks the zkVM proof** — it never learns `Δ`. This turns SpeakUp's interactive,
+designated-verifier acceptance into a **publicly verifiable** statement.
 
-1. **Re-run the verifier party in Ziren.** The Ziren guest is given the full VOLE transcript (the
-   messages the SpeakUp prover sent), the verifier's `Delta` (as a private witness), and the
-   revealed values; it re-executes `mpz-zk`'s `Verifier::execute` + `check` per gate and the
-   QuickSilver check, and asserts the revealed statement. This is *sound* and preserves SpeakUp's
-   privacy w.r.t. the transcript only if the Ziren proof's own verifier does not see `Delta` — but
-   the Ziren proof is publicly verifiable, so `Delta` would have to be revealed to the Ziren
-   verifier, **which breaks SpeakUp's designated-verifier model**. ⇒ only usable when the outer
-   proof is itself *also* designated-verifier / private (a Ziren proof in a trusted enclave? no —
-   this is a real tension).
-2. **Publish the verifier's commitment to the statement only.** The SpeakUp verifier already knows
-   the revealed values and has checked the protocol interactively. The *chain* needs "the SpeakUp
-   verifier accepted statement S". That is an attestation by a party, not a proof: a signature (or
-   a ZK attestation) by the verifier over S. Then the Ziren guest verifies *that* (a signature /
-   an inner proof), not the SPEAKUP transcript. This is the realistic composition: **SpeakUp
-   proves to its verifier; the verifier (or a committee of verifiers) attests the accepted
-   statement; Steel/Ziren chains the attestation.**
-3. **A Fiat-Shamir transform of SpeakUp's transcript** would make it publicly verifiable but is a
-   research project (and the docs deliberately do *not* do this: the whole point is interactive /
-   designated-verifier).
+Why this is the right shape:
 
-So the honest plan is:
+- **SpeakUp's soundness is a *verifier-side* computation.** `mpz-zk`'s verifier runs with `Δ`
+  (held by the designated verifier) plus the prover's transcript and the guest's `reveal`s; if
+  `Verifier::execute` + `check` (the QuickSilver check) passes, the revealed statement is sound.
+  That computation is just code — so it can be proven, not run.
+- **Hiding `Δ` in the zkVM is what removes the designated-verifier limitation.** The zkVM's
+  witness holds `Δ` *in the clear* (a normal private witness: any real zkVM is zero-knowledge about
+  its witness), and its public output is only the statement the SpeakUp guest `reveal`ed. The
+  outer verifier — a chain contract, a Ziren verifier, an auditor — sees the zkVM proof, the
+  program id, and the revealed statement; it never sees `Δ`, the transcript, or the private data.
+- **It is a straight zkVM-verifies-zkVM nesting**, so it reuses §2's `InnerProofVerifier` seam:
+  the inner "proof" is the SpeakUp transcript (one side of the VOLE protocol), and the "verifier"
+  is the re-run of SpeakUp's verifier party. Concretely, the outer guest is a Ziren (or risc0/SP1)
+  guest that:
 
-- **Nested proofs (generic)**: build the `InnerProofVerifier` seam and wire it for risc0, Ziren,
-  SP1 (all three have a native in-guest verify syscall). This gives "verify a Steel commitment in
-  the proof" today, for the three publicly-verifiable backends.
-- **SpeakUp (research)**: document the two compatible compositions — (i) **SpeakUp as a Steel
-  client** (prove private predicates over Steel state; wasm32 build path), and (ii) **SpeakUp
-  statements chained via an attestation** (the verifier's accepted public statement is what the
-  chain sees; the interactive proof stays between prover and verifier). Do **not** promise
-  "verify a SpeakUp proof inside Ziren" as a syscall — it is a research question with a known
-  soundness tension (§2.4(1)), and the plan should say so plainly.
+  ```text
+  Ziren (outer) guest — witness: Δ, transcript, private inputs
+    input (public):  speakup program id, the statement to check, the expected revealed bytes
+    run:  mpz-zk Verifier::new(Δ) over the transcript + revealed values
+            -> VerifyError if any page/gate check or the QuickSilver check fails
+    check: the revealed statement equals the expected statement
+    commit: (speakup program id, statement digest, Steel commitment if any)
+  ```
+
+  The Ziren proof committed to the outer journal is then verified by the usual Ziren verifier on
+  chain (or as an inner deferred proof in another zkVM). No new cryptographic construction: it is
+  **a hidden-witness verifier run**.
+
+- **What must stay private** (in the zkVM witness, never committed): `Δ`, the VOLE keys
+  (`Key`s), the transcript, the SpeakUp guest's private inputs. **What is public**: the SpeakUp
+  program id, the revealed statement digest, and the Steel commitment (if the SpeakUp program
+  included one). This is the same private-witness discipline `steel-core`'s Steel proofs already
+  have (the MPT proofs and header are public in Steel; here the whole transcript/secret is
+  private).
+
+- **Cost**: the SpeakUp verifier is *linear* in the circuit (VOLE verifier cost per sVOLE,
+  QuickSilver check over all gates, memory-checking permutation products; docs: ~96 sVOLE per RAM
+  access, ~1 sVOLE per AND gate). Running that inside Ziren is the expense; SpeakUp's own docs
+  frame the trade as "prover light / verifier linear", and this design deliberately moves that
+  linear verifier *inside* a proving system (the zkVM) so the on-chain verifier is O(1) — the
+  classic "verify an interactive proof by proving the verifier script" pattern (cf. folding,
+  verifier-in-circuit). Expect the zkVM's circuit size to be dominated by the QuickSilver check
+  over the SpeakUp transcript; batching and masking, plus the deferred-proof mechanism, keep the *outer*
+  proof small.
+
+- **What this buys / when to use it**: a consumer who wants to accept a SpeakUp acceptance *on
+  chain* or *in another proof* (e.g. a Steel proof that reads a registry updated by such an
+  acceptance). It is **not** needed for the privacy use case itself (there the SpeakUp verifier is
+  the party being convinced); it is for **portability** of the acceptance — the "so the prover is
+  the only entity that knows the designated-verifier secret, and the zkVM verifier just checks the
+  proof" property.
+
+- **Caveat / open**: the one thing this does *not* fix is a SpeakUp verifier that keeps state
+  across sessions or that the zkVM project cannot re-run from a transcript alone (e.g. the
+  verifier's `Delta` must be a single fixed secret for the proof to be reproducible, and the
+  transcript must be the complete message trace). The research note must list exactly what the
+  `mpz-zk` verifier needs as input (from the `mpz-zk/src/verifier.rs` API: `delta`, per-call
+  `input_keys`, `gate_keys`, the `check` SVOLE keys and `UV`). If any input is a verifier-local
+  RNG value that is not in the transcript, the prover must carry it in the witness — which is
+  fine for soundness but means the statement is "given the verifier's transcript-verifying run",
+  not "the verifier's whole private state".
+
+**SpeakUp-as-Steel-client (the other direction, unchanged from §1.2 A)** stays a separate, simpler
+spike: a SpeakUp wasm guest that reads Steel state and reveals only a verdict (§3).
+
+So the honest plan for the SpeakUp arm is:
+
+- **Nested proofs (generic)**: the `InnerProofVerifier` seam + risc0/Ziren/SP1 adapters (§2).
+- **SpeakUp verifier-in-zkVM**: document and prototype the §2.4 pattern — a Ziren (or risc0) guest
+  that re-runs the `mpz-zk` verifier with `Δ` as a private witness and only commits `(program id,
+  revealed statement, commitment)`. This is the "verify a SpeakUp proof in the Ziren VM" instance,
+  and it is sound because the secret stays in the witness and the outer verifier checks the zkVM
+  proof.
+- **SpeakUp as a Steel client**: a wasm32 SpeakUp guest over the Steel verification path (§3).
 
 ### 2.5 Deliverables (nested proofs)
 
@@ -281,6 +331,8 @@ So the honest plan is:
 | `backends/*/methods/tests/nested.rs` | e2e: an inner Steel guest proof verified in the outer guest, on each backend |
 | `contracts/src/Steel.sol` | `validateChainedCommitment` (version 4): configID + digest check against `header.number()` (the digest is the *execution block hash*, same as version 0; the "why canonical" is the inner proof, visible in the journal tail) |
 | `conformance/src/nested.rs` | a shared vector: inner Steel read + outer proof committing `(innerProgramId, innerStatementDigest)` |
+| `crates/steel-speakup-verify/` (or `backends/speakup/verify/`) | the §2.4 pattern: a guest that re-runs the `mpz-zk` verifier over a SpeakUp transcript with `Δ`/keys as private witness and commits `(speakup program id, revealed statement digest, optional Steel commitment)` |
+| `backends/ziren/methods/tests/speakup_verify.rs` | the motivating instance: Ziren outer guest runs the SpeakUp verifier in-witness; the Ziren receipt is the publicly verifiable object |
 
 ### 2.6 Risks / open questions (nested)
 
@@ -315,7 +367,7 @@ If the research arm (§1.2 A) is pursued, the seams from `PORTING.md` map as:
 | guest target | `wasm32-unknown-unknown` (the demo pins a nightly and `mpz`'s forked AES) |
 | host io | `mpz-vm-zk::{Prover, Verifier}` in a browser/worker or native, `mpz-ot` (Chou-Orlandi→KOS→Ferret) |
 | journal commit | `reveal(&commitment.abi_encode())` (public) — the *verifier* learns the revealed bytes |
-| proof | **none** — verification is the verifier party's runtime check (`Verifier::check`) |
+| proof | **none** — verification is the verifier party's runtime check (`Verifier::check`); to make a SpeakUp acceptance portable, re-run that verifier inside a zkVM with `Δ` as a private witness (§2.4) |
 
 So a SpeakUp "backend" is not a journal-committing VM in the Steel sense: there is no receipt to
 verify on-chain. The useful deliverable is a **SpeakUp guest crate** (`backends/speakup/guest`)
@@ -327,7 +379,7 @@ not a production backend, and should not be advertised as one.
 
 | path | what |
 | --- | --- |
-| `backends/speakup/README.md` | the research note: the model, what composes, what cannot (the §2.4 tension), and the wasm32 build recipe |
+| `backends/speakup/README.md` | the research note: the model, what composes (the §2.4 verifier-in-zkVM pattern; SpeakUp-as-Steel-client), and the wasm32 build recipe |
 | `backends/speakup/guest/` | a SpeakUp guest crate over `mpz-vm-sys` that stages a block header + a private account witness, verifies the Steel commitment / MPT path, and reveals only the verdict + commitment |
 | `crates/steel-core` | no change required for the guest, if the `wasm32` build stays green (§2.6 OQ-4) |
 
