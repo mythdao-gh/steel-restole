@@ -136,18 +136,24 @@ one BatchHard transaction:
   Two implementations ship: `DirectVerifier` (non-ZK — the policy view call made directly in the
   EVM through `CallProofDirect`) and `ZkVerifier` (the call-proof seam: `abi.encode(journal, seal)`
   proves the same policy call). A batch names the verifier it uses; the owner registers more.
-- **Upgradeable, with an owner per implementation**: `BatchHard` is a UUPS implementation
-  (OpenZeppelin `Initializable` + `UUPSUpgradeable`), and every implementation has an `owner` set
-  at `initialize`. The owner may `upgradeToAndCall`, `setVerifier`, `transferOwnership`, or
-  `renounceOwnership`.
-- **Permissionless = `owner = address(0)` at `initialize`**: there is no follow-up transaction and
-  no window in which the deployer owns anything. `BatchHardFactory.createPermissionless` initializes
-  with `owner = address(0)`, so the build has no owner from the moment it exists: no upgrades, no
-  verifier swaps, no admin. `BatchHardFactory.create(board, verifier, owner)` is the owned flavour,
-  and the factory is itself stateless and permissionless (anyone may call either).
-
-    owner == address(0)  =>  onlyOwner always reverts; _authorizeUpgrade always reverts
-    owner != address(0)  =>  that owner may upgrade / register verifiers / renounce
+- **Governed (G-8)**: `BatchHard` is a *core* behind a `GovernedProxy` over the shared
+  `MultiBeacon` id `steel.BatchHard` (= id 0). There is no `owner`, no `_authorizeUpgrade`, no
+  `upgradeToAndCall`; upgrades are the beacon's governance-structure decision (a
+  `FutarchyStructure` over the executor, or a `CommitteeStructure`). Per-instance config lives in
+  an ERC-7201 namespaced slot set by `initialize`.
+- **`setVerifier` is a config action, separate from the beacon structure**: the core stores an
+  injected `authority` (`IGovernanceAuthority`) and allows `setVerifier` when
+  `authority.isAuthorized(address(this), msg.sender, msg.sig, msg.data)`. During bootstrap a
+  `bootstrapOwner` (named at `initialize`) may configure and hands the gate to a governance object
+  once with `setAuthority`; after handover the bootstrap owner is retired. In production the
+  authority is a governance object (a `GovernanceExecutor` or `Committee`), never a bootstrap EOA.
+- **No bootstrap owner = never configurable**: `create(board, verifier, address(0))` leaves
+  `bootstrapOwner = 0`, so nobody can call `setVerifier` or `setAuthority`.
+- **The factory is permissionless and stateless**: `BatchHardFactory.create(board, verifier, owner)`
+  deploys a `GovernedProxy(beacon, steel.BatchHard, initCall)`; anyone may call it and names the
+  bootstrap owner. It holds no privileges and is not itself proxied. The beacon must have
+  `steel.BatchHard` registered before a proxy can be deployed (the `GovernedProxy` ctor reverts
+  `UnknownId`).
 
 ### Deliverables
 
@@ -156,12 +162,16 @@ one BatchHard transaction:
 | `contracts/src/CallProof.sol` | `CallQuery`, `ICallProof` (`requireQueryReturnRaw` + `requireQuerySuccess`), `CallProofDirect` (non-ZK), `CallProofVerifier` implementing the seam with `proof = abi.encode(journal, seal)` |
 | `contracts/src/batchhard/IBoard.sol` | the `Board` slice BatchHard speaks (signatures unchanged from `blohard/protocol`) |
 | `contracts/src/batchhard/IBatchHard.sol` | `Post`, `Verdict`, the `IVerifier` seam, events/errors |
-| `contracts/src/batchhard/BatchHard.sol` | the batch contract: verify (pluggable) → submit (`postBySig` loop) → forward fees + refund; UUPS, `initialize(board, verifier, owner)` where `owner = 0` is permissionless |
-| `contracts/src/batchhard/BatchHardFactory.sol` | permissionless ERC-1967 proxy deployer: `create` (owned) and `createPermissionless` (`owner = 0`) |
+| `contracts/src/batchhard/BatchHard.sol` | the batch contract: verify (pluggable) → submit (`postBySig` loop) → forward fees + refund; a core (`Initializable7201`), ERC-7201 storage, `initialize(board, verifier, bootstrapOwner)`, authority-gated `setVerifier` |
+| `contracts/src/batchhard/BatchHardFactory.sol` | permissionless `GovernedProxy` deployer over the `MultiBeacon` id `steel.BatchHard`; stateless |
 | `contracts/src/batchhard/BatchHardVerifiers.sol` | `IBatchPolicy`, `DirectVerifier` (non-ZK), `ZkVerifier` (call-proof) |
-| `contracts/test/BatchHard.t.sol` | 16 Foundry tests |
+| `contracts/test/BatchHard.t.sol` | 25 Foundry tests (incl. governance: beacon id, no in-core upgrade, authority handover, futarchy gate) |
 | `contracts/test/CallProof.t.sol` | non-ZK direct-path tests (7) + seam parity (2) |
 
 ## Status
 
-Implemented and green: 58 Foundry tests (16 BatchHard, 42 CallProof/Steel).
+Implemented and green: 82 Foundry tests (25 BatchHard, 7 LightClient, 45 CallProof/Steel).
+
+G-8 (governance link wave): `BatchHard` is a core behind a `GovernedProxy` over the shared
+`MultiBeacon` (`steel.BatchHard` = id 0). The governance package is vendored at `lib/governance`
+(from `eth/utils/governance`); the foundry remapping is `governance/=../lib/governance/src/`.

@@ -7,6 +7,13 @@ import {EIP712} from "openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ECDSA} from "openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 import {IBoard} from "../src/batchhard/IBoard.sol";
+import {MultiBeacon} from "governance/MultiBeacon.sol";
+import {IGovernanceStructure} from "governance/IGovernanceStructure.sol";
+import {OwnedStructure} from "governance/structures/OwnedStructure.sol";
+import {NullStructure} from "governance/structures/NullStructure.sol";
+import {FutarchyStructure} from "governance/structures/FutarchyStructure.sol";
+import {GovernedProxy} from "governance/GovernedProxy.sol";
+import {IGovernanceAuthority} from "governance/IGovernanceAuthority.sol";
 import {IBatchHard, IVerifier} from "../src/batchhard/IBatchHard.sol";
 import {BatchHard} from "../src/batchhard/BatchHard.sol";
 import {BatchHardFactory} from "../src/batchhard/BatchHardFactory.sol";
@@ -69,9 +76,8 @@ contract MockBoard is IBoard, EIP712 {
     }
 
     function _checkSig(PostArgs memory a) internal view {
-        bytes32 structHash = keccak256(
-            abi.encode(POST_TYPEHASH, a.author, a.contentHash, a.parentId, a.replyGate, a.nonce, a.deadline)
-        );
+        bytes32 structHash =
+            keccak256(abi.encode(POST_TYPEHASH, a.author, a.contentHash, a.parentId, a.replyGate, a.nonce, a.deadline));
         bytes32 digest = _hashTypedDataV4(structHash);
         (address recovered, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, a.sig);
         require(err == ECDSA.RecoverError.NoError && recovered == a.author, "signer");
@@ -133,9 +139,12 @@ contract CheckReplyPolicy is IBatchPolicy {
         IBatchHard.Post[] memory ps = abi.decode(posts, (IBatchHard.Post[]));
         IBoard b = IBoard(board);
         for (uint256 i = 0; i < ps.length; i++) {
-            try b.checkReply(ps[i].parentId, ps[i].author, ps[i].gateData) returns (address) {
-                // admissible
-            } catch {
+            try b.checkReply(ps[i].parentId, ps[i].author, ps[i].gateData) returns (
+                address
+            ) {
+            // admissible
+            }
+            catch {
                 return false;
             }
         }
@@ -143,8 +152,51 @@ contract CheckReplyPolicy is IBatchPolicy {
     }
 }
 
+/// @notice G-8 fixture: the BatchHard set — one MultiBeacon serving id `steel.BatchHard`,
+///         which is also id 0 so the IBeacon-compat `implementation()` answers it.
+contract BatchHardSet {
+    bytes32 internal constant BATCH_HARD_ID = keccak256("steel.BatchHard");
+    MultiBeacon public beacon;
+    OwnedStructure public structure;
+    BatchHardFactory public factory;
+
+    constructor() {
+        structure = new OwnedStructure(address(this));
+        beacon = new MultiBeacon(IGovernanceStructure(address(structure)));
+        BatchHard impl = new BatchHard();
+        beacon.registerCore(BATCH_HARD_ID, address(impl), "");
+        // id 0 = the same core (IBeacon-compat readers)
+        beacon.registerCore(bytes32(0), address(impl), "");
+        factory = new BatchHardFactory(address(beacon));
+        structure.transferOwnership(msg.sender);
+    }
+}
+
+/// @notice A config authority that names exactly one caller (an `IGovernanceAuthority` stub).
+contract StubAuthority is IGovernanceAuthority {
+    address public allowed;
+
+    constructor(address allowed_) {
+        allowed = allowed_;
+    }
+
+    function setAllowed(address a) external {
+        allowed = a;
+    }
+
+    function isAuthorized(address, address caller, bytes4, bytes calldata) external view returns (bool) {
+        return caller == allowed;
+    }
+
+    function feeRecipient(address) external pure returns (address) {
+        return address(0);
+    }
+}
+
 contract BatchHardTest is Test {
     MockBoard internal board;
+    BatchHardSet internal set;
+    MultiBeacon internal beacon;
     BatchHardFactory internal factory;
     BatchHard internal batchhard;
     address internal owner = address(0x0A11);
@@ -157,8 +209,9 @@ contract BatchHardTest is Test {
 
     function setUp() public {
         board = new MockBoard();
-        BatchHard impl = new BatchHard();
-        factory = new BatchHardFactory(address(impl));
+        set = new BatchHardSet();
+        beacon = set.beacon();
+        factory = set.factory();
         address proxy = factory.create(address(board), address(0), owner);
         batchhard = BatchHard(payable(proxy));
         author = vm.addr(SIGNER_PK);
@@ -181,11 +234,7 @@ contract BatchHardTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    function _post(
-        uint256 nonce,
-        uint256 fee,
-        bytes32 contentHash
-    ) internal view returns (IBatchHard.Post memory) {
+    function _post(uint256 nonce, uint256 fee, bytes32 contentHash) internal view returns (IBatchHard.Post memory) {
         uint256 deadline = block.timestamp + 1000;
         bytes memory sig = _signPost(SIGNER_PK, contentHash, 0, address(0), nonce, deadline);
         return IBatchHard.Post({
@@ -214,8 +263,7 @@ contract BatchHardTest is Test {
 
         uint256 submitterBefore = submitter.balance;
         vm.prank(submitter);
-        (uint64[] memory ids, uint256 totalFees) =
-            batchhard.postBatch{value: total}(posts, hex"", address(0), FEE_CAP);
+        (uint64[] memory ids, uint256 totalFees) = batchhard.postBatch{value: total}(posts, hex"", address(0), FEE_CAP);
 
         assertEq(ids.length, 3);
         assertEq(ids[0], 1);
@@ -308,66 +356,158 @@ contract BatchHardTest is Test {
         batchhard.postBatch{value: 0}(posts, hex"", address(0), FEE_CAP);
     }
 
-    // ---- permissionless build: owner = address(0) from creation --------------------------
+    // ---- governance: a core behind a MultiBeacon id (G-8) --------------------------------
 
-    /// `createPermissionless` initializes with owner = 0: no upgrades, no verifier swaps.
-    function test_permissionlessBuild_hasNoOwnerFromCreation() public {
-        address proxy = factory.createPermissionless(address(board), address(0));
+    /// The proxy is a GovernedProxy over the beacon id `steel.BatchHard`; the core has no in-core
+    /// upgrade path and no owner beyond the bootstrap config gate.
+    function test_governance_proxyIsGovernedOverBeaconId() public {
+        GovernedProxy proxy = GovernedProxy(payable(address(batchhard)));
+        assertEq(proxy.beacon(), address(beacon));
+        assertEq(proxy.id(), keccak256("steel.BatchHard"));
+        assertEq(proxy.implementation(), beacon.implementation(keccak256("steel.BatchHard")));
+        // the id-0 compat answer is the same core
+        assertEq(beacon.implementation(), beacon.implementation(keccak256("steel.BatchHard")));
+        // the core's per-proxy config lives in namespaced storage
+        assertEq(batchhard.board(), address(board));
+        assertEq(batchhard.owner(), owner);
+        assertEq(batchhard.authority(), address(0));
+    }
+
+    /// A build with no bootstrap owner (owner = 0) can never be configured: nobody can call
+    /// setVerifier or hand the gate to an authority.
+    function test_permissionlessBuild_hasNoConfigurableOwnerFromCreation() public {
+        address proxy = factory.create(address(board), address(0), address(0));
         BatchHard bh = BatchHard(payable(proxy));
-        assertEq(bh.owner(), address(0), "permissionless build has no owner");
+        assertEq(bh.owner(), address(0), "no bootstrap owner");
 
-        // nobody can register a verifier — not the factory, not a random caller
         vm.prank(address(this));
         vm.expectRevert();
         bh.setVerifier(address(0xdead), true);
         vm.prank(owner);
         vm.expectRevert();
         bh.setVerifier(address(0xdead), true);
-
-        // nobody can upgrade
-        BatchHard newImpl = new BatchHard();
         vm.prank(owner);
         vm.expectRevert();
-        bh.upgradeToAndCall(address(newImpl), hex"");
+        bh.setAuthority(address(0xbeef));
     }
 
-    /// An owned build lets its owner register verifiers and upgrade.
-    function test_ownedBuild_ownerCanSetVerifierAndUpgrade() public {
-        assertEq(batchhard.owner(), owner);
+    /// Upgrades are the beacon's governance structure's decision — not an in-core key.
+    function test_governance_onlyStructureOwnerCanUpgrade() public {
+        BatchHard newImpl = new BatchHard();
+        // a random caller cannot swap the implementation
+        vm.prank(address(0xbad));
+        vm.expectRevert();
+        beacon.setImplementation(keccak256("steel.BatchHard"), address(newImpl), "");
+        // the structure owner (the test, holding the OwnedStructure) can
+        beacon.setImplementation(keccak256("steel.BatchHard"), address(newImpl), "");
+        assertEq(beacon.implementation(keccak256("steel.BatchHard")), address(newImpl));
+        // the proxy's calls now hit the new core, and state is preserved
+        assertEq(batchhard.board(), address(board), "proxy state survives the upgrade");
+    }
+
+    /// The core has no UUPS surface at all: _authorizeUpgrade / upgradeToAndCall do not exist, so
+    /// a call to them is not a function and reverts (or is unknown).
+    function test_governance_coreHasNoInCoreUpgrade() public {
+        (bool ok,) =
+            address(batchhard).call(abi.encodeWithSignature("upgradeToAndCall(address,bytes)", address(0xdead), hex""));
+        assertFalse(ok, "no in-core upgrade path");
+        (bool ok2,) = address(batchhard).call(abi.encodeWithSignature("renounceOwnership()"));
+        assertFalse(ok2, "no renounceOwnership");
+        (bool ok3,) = address(batchhard).call(abi.encodeWithSignature("transferOwnership(address)", address(0xdead)));
+        assertFalse(ok3, "no transferOwnership");
+    }
+
+    /// Config (`setVerifier`) is separate from the beacon structure: the bootstrap owner gates it
+    /// until `setAuthority` hands it to a governance authority; then only the authority decides.
+    function test_governance_setVerifierIsAuthorityGatedAfterHandover() public {
+        StubAuthority auth = new StubAuthority(address(0xA11CE5));
+        // bootstrap owner configures before handover
         StubVerifier stub = new StubVerifier();
         vm.prank(owner);
         batchhard.setVerifier(address(stub), true);
         assertTrue(batchhard.isVerifier(address(stub)));
 
-        // non-owner cannot
+        // hand the config gate to the authority (bootstrap owner only, once)
         vm.prank(address(0xbad));
         vm.expectRevert();
-        batchhard.setVerifier(address(stub), false);
-
-        // owner can upgrade
-        BatchHard newImpl = new BatchHard();
+        batchhard.setAuthority(address(auth));
         vm.prank(owner);
-        batchhard.upgradeToAndCall(address(newImpl), hex"");
-    }
+        batchhard.setAuthority(address(auth));
+        assertEq(batchhard.authority(), address(auth));
+        assertEq(batchhard.owner(), address(0), "bootstrap owner retired");
 
-    /// After renounce, even the owner cannot act.
-    function test_ownedBuild_renounceThenNoOwnerPowers() public {
-        vm.prank(owner);
-        batchhard.renounceOwnership();
-        assertEq(batchhard.owner(), address(0));
+        // the old bootstrap owner can no longer configure
         vm.prank(owner);
         vm.expectRevert();
         batchhard.setVerifier(address(0xdead), true);
+        // the authority's authorized caller can
+        vm.prank(address(0xA11CE5));
+        batchhard.setVerifier(address(stub), false);
+        assertFalse(batchhard.isVerifier(address(stub)));
+        // ... and setAuthority is one-shot (cannot be re-pointed by the old owner)
+        vm.prank(owner);
+        vm.expectRevert();
+        batchhard.setAuthority(address(0xbeef));
     }
 
-    /// The factory is permissionless: any caller can create a build.
+    /// A second `setAuthority` by the authority itself is refused (the gate is one-shot).
+    function test_governance_authorityHandoverIsOneShot() public {
+        StubAuthority auth = new StubAuthority(address(0xA11CE5));
+        vm.prank(owner);
+        batchhard.setAuthority(address(auth));
+        vm.prank(address(0xA11CE5));
+        vm.expectRevert();
+        batchhard.setAuthority(address(0xbeef));
+    }
+
+    /// A FutarchyStructure on the beacon: only the executor may move the implementation.
+    function test_governance_futarchyStructureGatesUpgrade() public {
+        FutarchyStructure fut = new FutarchyStructure(address(0xF0F0));
+        MultiBeacon b = new MultiBeacon(IGovernanceStructure(address(fut)));
+        BatchHard impl = new BatchHard();
+        // registration is gated by the default structure's canSetStructure → the executor
+        vm.prank(address(0xbad));
+        vm.expectRevert();
+        b.registerCore(keccak256("steel.BatchHard"), address(impl), "");
+        vm.prank(address(0xF0F0));
+        b.registerCore(keccak256("steel.BatchHard"), address(impl), "");
+        // a proxy can now be deployed
+        BatchHard bh = BatchHard(
+            payable(address(
+                    new GovernedProxy(
+                        address(b),
+                        keccak256("steel.BatchHard"),
+                        abi.encodeCall(BatchHard.initialize, (address(board), address(0), owner))
+                    )
+                ))
+        );
+        assertEq(bh.board(), address(board));
+        // only the executor may upgrade
+        BatchHard newImpl = new BatchHard();
+        vm.prank(address(0xbad));
+        vm.expectRevert();
+        b.setImplementation(keccak256("steel.BatchHard"), address(newImpl), "");
+        vm.prank(address(0xF0F0));
+        b.setImplementation(keccak256("steel.BatchHard"), address(newImpl), "");
+        assertEq(b.implementation(keccak256("steel.BatchHard")), address(newImpl));
+    }
+
+    /// A proxy for an unregistered id reverts at construction (no silent no-op proxy).
+    function test_governance_proxyForUnknownIdReverts() public {
+        MultiBeacon empty = new MultiBeacon(IGovernanceStructure(address(new NullStructure())));
+        BatchHardFactory f = new BatchHardFactory(address(empty));
+        vm.expectRevert();
+        f.create(address(board), address(0), owner);
+    }
+
+    /// The factory is permissionless: any caller can create a build and names its bootstrap owner.
     function test_factory_isPermissionless() public {
         vm.prank(address(0xbeef));
         address proxy = factory.create(address(board), address(0), address(0xbeef));
         assertEq(BatchHard(payable(proxy)).owner(), address(0xbeef));
-        // and a permissionless one from the same caller
+        // a build with no bootstrap owner
         vm.prank(address(0xbeef));
-        address p2 = factory.createPermissionless(address(board), address(0));
+        address p2 = factory.create(address(board), address(0), address(0));
         assertEq(BatchHard(payable(p2)).owner(), address(0));
     }
 
@@ -440,7 +580,6 @@ contract BatchHardTest is Test {
         assertEq(board.nextId(), 3);
     }
 
-
     // ---- 2. blob posts --------------------------------------------------------------------
 
     /// A blob post: `postBatchBlob` checks each post's `blobVersionedHash` against the blob, then
@@ -498,5 +637,4 @@ contract BatchHardTest is Test {
         (uint64[] memory ids,) = batchhard.postBatchBlob{value: 0}(blobs, posts, hex"", address(0), FEE_CAP);
         assertEq(ids.length, 1);
     }
-
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Initializable} from "openzeppelin/contracts/proxy/utils/Initializable.sol";
-import {UUPSUpgradeable} from "openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import {Initializable7201} from "governance/Initializable7201.sol";
+import {IGovernanceAuthority} from "governance/IGovernanceAuthority.sol";
 
 import {IBoard} from "./IBoard.sol";
 import {IBatchHard, IVerifier} from "./IBatchHard.sol";
@@ -22,76 +22,143 @@ import {IBatchHard, IVerifier} from "./IBatchHard.sol";
 ///   3. **forward**  — each author's `fee` is paid to the submitter (`msg.sender`), who is the one
 ///                     who paid the gas for the batch.
 ///
-/// ## Pluggable
+/// ## Governance: a core behind a MultiBeacon id (G-8)
 ///
-/// The verifier is an `IVerifier` (see `IBatchHard.sol`). A batch names the verifier it uses; the
-/// owner may register more (`setVerifier`), until ownership is renounced.
+/// This is a **core** (no owner, no in-core upgrade path). It is deployed behind a
+/// `GovernedProxy` over the `MultiBeacon` set whose id `steel.BatchHard` (= id 0) points at it.
+/// Upgrades are the beacon's governance structure's decision (e.g. a `FutarchyStructure` over
+/// the executor, or a `Committee`), not an in-core `upgradeToAndCall`.
 ///
-/// ## Upgradeable, with an owner per implementation
+/// `setVerifier` is a **config** action and is *separate* from the beacon's structure: the core
+/// stores an injected `authority` (`IGovernanceAuthority`) set at `initialize`, changeable only
+/// by the authority itself, and `setVerifier` is allowed when
+/// `authority.isAuthorized(address(this), msg.sender, msg.sig, msg.data)`. While no authority
+/// has been handed over, a `bootstrapOwner` may configure it (and `setAuthority` hands the gate
+/// to the governance object once). In production the authority is a governance object (a
+/// `GovernanceExecutor` or a `Committee`), never a bootstrap EOA over `setVerifier`.
 ///
-/// This is a UUPS implementation (ERC-1967). Every implementation has an `owner` set at
-/// `initialize`: the owner may upgrade (`upgradeToAndCall`), register verifiers, or renounce.
-/// A **permissionless** build is initialized with `owner = address(0)`: it has no owner from the
-/// moment it exists, so nobody can upgrade it, swap its verifier, or seize its funds — the
-/// "permissionless builds renounce ownership on creation" rule, done by initialization rather than
-/// a follow-up transaction. `BatchHardFactory` is the permissionless deployer for both flavours.
-contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
-    /// @notice The blohard Board this batch targets.
-    address public board;
-    /// @notice Registered verifiers (id => allowed).
-    mapping(address => bool) public isVerifier;
-    /// @notice The upgrade authority. `address(0)` means renounced (permissionless build).
-    address public owner;
-
-    /// @notice Only the owner may call. A zero owner (permissionless build) means nobody may.
-    modifier onlyOwner() {
-        if (msg.sender != owner) revert NotOwner(msg.sender);
-        _;
+/// Per-instance config (`board`, `isVerifier`, `authority`, `bootstrapOwner`) lives in an
+/// ERC-7201 namespaced slot, initialized atomically when the `GovernedProxy` is deployed.
+contract BatchHard is Initializable7201, IBatchHard {
+    /// @notice Per-proxy state. Used to be plain storage + constructor/immutables; the core is
+    ///         shared by every proxy, so everything is namespaced.
+    struct Layout {
+        /// @notice The blohard Board this batch targets.
+        address board;
+        /// @notice Registered verifiers (address => allowed).
+        mapping(address => bool) isVerifier;
+        /// @notice Config gate: a governance authority. address(0) = bootstrap mode.
+        address authority;
+        /// @notice Bootstrap config owner: may configure only while authority == 0.
+        address bootstrapOwner;
     }
 
-    /// @dev The implementation itself must never be initialized; only proxies are.
+    /// @notice ERC-7201 slot:
+    ///         keccak256(abi.encode(uint256(keccak256("mythdao.batchhard.core.v1")) - 1)) & ~0xff
+    bytes32 private constant CORE_SLOT = 0x4e97440554e11d78d429613568997b279ebeaf3e5e71b9a403792ee77b926f00;
+
+    function _l() private pure returns (Layout storage l) {
+        assembly ("memory-safe") {
+            l.slot := CORE_SLOT
+        }
+    }
+
+    error ZeroAddress();
+    error AlreadyOwned();
+    error BlobLengthMismatch(uint256 blobs, uint256 posts);
+    error BlobHashMismatch(uint256 index, bytes32 declared, bytes32 actual);
+    error NotOwner(address caller);
+
+    /// @dev The shared core itself must never be initialized; only proxies are.
+    /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         _disableInitializers();
     }
 
-    /// @notice Initialize the proxy: the Board, a first verifier, and the owner.
+    // ---- reads -------------------------------------------------------------
+
+    /// @notice The blohard Board this batch targets.
+    function board() public view returns (address) {
+        return _l().board;
+    }
+
+    /// @notice Registered verifiers (address => allowed).
+    function isVerifier(address verifier) external view returns (bool) {
+        return _l().isVerifier[verifier];
+    }
+
+    /// @notice The config gate (a governance authority; 0 while bootstrapping).
+    function authority() external view returns (address) {
+        return _l().authority;
+    }
+
+    /// @notice The bootstrap config owner (0 once the gate is handed to an authority).
+    function owner() external view returns (address) {
+        return _owner();
+    }
+
+    function _owner() internal view returns (address) {
+        Layout storage l = _l();
+        return l.authority == address(0) ? l.bootstrapOwner : address(0);
+    }
+
+    /// @notice The config gate: `bootstrapOwner` while no authority is set, then the authority
+    ///         object (a governance object: executor or committee). The same seam shape the
+    ///         other G-7/8 cores use.
+    modifier onlyOwner() {
+        Layout storage l = _l();
+        address a = l.authority;
+        if (a == address(0)) {
+            if (msg.sender != l.bootstrapOwner) revert NotOwner(msg.sender);
+        } else {
+            (bool ok, bytes memory ret) = a.staticcall(
+                abi.encodeCall(IGovernanceAuthority.isAuthorized, (address(this), msg.sender, msg.sig, msg.data))
+            );
+            if (!ok || ret.length < 32 || !abi.decode(ret, (bool))) revert NotOwner(msg.sender);
+        }
+        _;
+    }
+
+    // ---- initialize --------------------------------------------------------
+
+    /// @notice Initialize the proxy: the Board, a first verifier, and the bootstrap config owner.
     /// @param board_    the blohard Board to submit to (non-zero)
     /// @param verifier_ an initial verifier to register (may be zero)
-    /// @param owner_    the upgrade authority; **`address(0)` makes this build permissionless**
-    ///                  (no owner from creation: no upgrades, no verifier swaps)
-    function initialize(address board_, address verifier_, address owner_) external initializer {
+    /// @param owner_    the bootstrap config owner; **`address(0)` leaves no bootstrap owner**
+    ///                  (nobody may configure until an authority is handed over, which then
+    ///                  cannot happen — a never-configurable build)
+    function initialize(address board_, address verifier_, address owner_) external onlyInit {
         if (board_ == address(0)) revert ZeroAddress();
-        board = board_;
-        owner = owner_;
-        if (verifier_ != address(0)) isVerifier[verifier_] = true;
+        Layout storage l = _l();
+        l.board = board_;
+        l.bootstrapOwner = owner_;
+        if (verifier_ != address(0)) l.isVerifier[verifier_] = true;
         emit BoardSet(board_);
         emit OwnershipSet(owner_);
         if (verifier_ != address(0)) emit VerifierSet(address(0), verifier_);
     }
 
-    /// @notice Give up ownership permanently (only the owner may). After this, no upgrades and no
-    ///         verifier changes are possible.
-    function renounceOwnership() external onlyOwner {
-        owner = address(0);
-        emit OwnershipSet(address(0));
+    /// @notice Hand the config gate to a governance authority (bootstrap owner only, once).
+    function setAuthority(address next) external {
+        Layout storage l = _l();
+        if (msg.sender != l.bootstrapOwner || l.authority != address(0) || next == address(0)) {
+            revert NotOwner(msg.sender);
+        }
+        l.authority = next;
+        emit AuthoritySet(next);
     }
 
-    /// @notice Transfer ownership. A zero `newOwner` renounces.
-    function transferOwnership(address newOwner) external onlyOwner {
-        owner = newOwner;
-        emit OwnershipSet(newOwner);
-    }
-
-    /// @notice Register (or remove) a verifier. Owner-only; impossible after renounce.
+    /// @notice Register (or remove) a verifier. Config-gated: the bootstrap owner during
+    ///         bootstrap, then the governance authority. Never an unrestricted key after handover.
     function setVerifier(address verifier, bool allowed) external onlyOwner {
-        isVerifier[verifier] = allowed;
+        _l().isVerifier[verifier] = allowed;
         emit VerifierSet(verifier, allowed ? verifier : address(0));
     }
 
-    /// @dev UUPS: only the owner may upgrade; a zero owner (permissionless build) can never.
-    function _authorizeUpgrade(address) internal view override {
-        if (msg.sender != owner) revert NotOwner(msg.sender);
-    }
+    /// @dev The in-core upgrade path is gone: the implementation is the MultiBeacon's id
+    ///      `steel.BatchHard`, swapped by the beacon's governance structure.
+
+    // ---- the batch: verify -> submit -> forward ------------------------------
 
     /// @notice The batch: verify → submit → forward fees, all in this transaction.
     /// @param posts    the posts to land on the Board (each with its author's fee)
@@ -100,21 +167,18 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
     /// @param feeCap   the maximum per-post fee the submitter accepts
     /// @return ids         the Board ids assigned to the posts, in order
     /// @return totalFees   the sum of the fees forwarded to the submitter
-    function postBatch(
-        Post[] calldata posts,
-        bytes calldata proof,
-        address verifier,
-        uint256 feeCap
-    ) external payable returns (uint64[] memory ids, uint256 totalFees) {
+    function postBatch(Post[] calldata posts, bytes calldata proof, address verifier, uint256 feeCap)
+        external
+        payable
+        returns (uint64[] memory ids, uint256 totalFees)
+    {
         return _postBatch(posts, proof, verifier, feeCap);
     }
 
-    function _postBatch(
-        Post[] calldata posts,
-        bytes calldata proof,
-        address verifier,
-        uint256 feeCap
-    ) internal returns (uint64[] memory ids, uint256 totalFees) {
+    function _postBatch(Post[] calldata posts, bytes calldata proof, address verifier, uint256 feeCap)
+        internal
+        returns (uint64[] memory ids, uint256 totalFees)
+    {
         uint256 n = posts.length;
         if (n == 0) revert EmptyBatch();
 
@@ -127,26 +191,18 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
 
         // 1. verify — the pluggable seam
         if (verifier != address(0)) {
-            if (!isVerifier[verifier]) revert NoVerifier();
-            Verdict memory verdict = IVerifier(verifier).verify(board, abi.encode(posts), proof);
+            if (!_l().isVerifier[verifier]) revert NoVerifier();
+            Verdict memory verdict = IVerifier(verifier).verify(board(), abi.encode(posts), proof);
             if (!verdict.ok) revert BatchNotVerified(verifier);
         }
 
         // 2. submit every post to the Board
         ids = new uint64[](n);
-        IBoard b = IBoard(board);
+        IBoard b = IBoard(board());
         for (uint256 i = 0; i < n; ++i) {
             Post calldata p = posts[i];
-            ids[i] = b.postBySig(
-                p.author,
-                p.contentHash,
-                p.parentId,
-                p.replyGate,
-                p.nonce,
-                p.deadline,
-                p.sig,
-                p.gateData
-            );
+            ids[i] =
+                b.postBySig(p.author, p.contentHash, p.parentId, p.replyGate, p.nonce, p.deadline, p.sig, p.gateData);
             emit PostLanded(p.author, ids[i], p.contentHash);
             if (p.fee != 0) emit FeeForwarded(p.author, msg.sender, p.fee);
         }
@@ -208,10 +264,5 @@ contract BatchHard is Initializable, UUPSUpgradeable, IBatchHard {
 
     event BoardSet(address board);
     event OwnershipSet(address owner);
-
-    error ZeroAddress();
-    error AlreadyOwned();
-    error BlobLengthMismatch(uint256 blobs, uint256 posts);
-    error BlobHashMismatch(uint256 index, bytes32 declared, bytes32 actual);
-    error NotOwner(address caller);
+    event AuthoritySet(address authority);
 }

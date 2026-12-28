@@ -41,7 +41,8 @@ fn replay(
 ) -> Vec<u8> {
     let chain_spec = STEEL_TEST_OSAKA_CHAIN_SPEC.clone();
     let transport = steel_sp1_core::Sp1PrefetchedTransport::new(responses);
-    let mut env: EthOracleEnv<_, CborCodec> = EthOracleEnv::init(chain_spec, request.block, transport).expect("oracle init");
+    let mut env: EthOracleEnv<_, CborCodec> =
+        EthOracleEnv::init(chain_spec, request.block, transport).expect("oracle init");
     let recorded = steel_callproof::call_proof_request(&mut env, request).expect("recording");
     let mut validated_env = env.finalize().expect("finalize");
     let validated =
@@ -78,27 +79,20 @@ async fn sp1_preflight_records_and_replay_matches_the_vector() {
         scope.spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let out = rt.block_on(async move {
-                let oracle_provider =
-                    ProviderBuilder::new().connect_http(rpc_url.parse().unwrap());
+                let oracle_provider = ProviderBuilder::new().connect_http(rpc_url.parse().unwrap());
                 let (recorder, shared) = steel_sp1_host::RecordingTransport::shared(
                     oracle_provider,
                     chain_for_preflight.clone(),
                 );
-                let mut env: EthOracleEnv<_, CborCodec> = EthOracleEnv::init(
-                    chain_for_preflight,
-                    req_for_preflight.block,
-                    recorder,
-                )
-                .expect("preflight init");
-                let recorded =
-                    steel_callproof::call_proof_request(&mut env, &req_for_preflight)
-                        .expect("preflight recording");
+                let mut env: EthOracleEnv<_, CborCodec> =
+                    EthOracleEnv::init(chain_for_preflight, req_for_preflight.block, recorder)
+                        .expect("preflight init");
+                let recorded = steel_callproof::call_proof_request(&mut env, &req_for_preflight)
+                    .expect("preflight recording");
                 let mut validated = env.finalize().expect("preflight finalize");
-                let validated = steel_callproof::call_proof_request(
-                    &mut validated,
-                    &req_for_preflight,
-                )
-                .expect("preflight validation");
+                let validated =
+                    steel_callproof::call_proof_request(&mut validated, &req_for_preflight)
+                        .expect("preflight validation");
                 assert_eq!(recorded, validated);
                 shared.take()
             });

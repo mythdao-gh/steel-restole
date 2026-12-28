@@ -140,3 +140,25 @@ can be checked against the same bytes:
   `test_ValidateCommitment_V0_Block_TooOld` rolls 9000 blocks (not 300) because under Prague
   (EIP-2935) the history-storage ring buffer holds 8191 block hashes, so "too old" lies outside
   that window rather than outside `BLOCKHASH`'s 256.
+
+## Governance package (G-8)
+
+`lib/governance/` is a copy of `eth/utils/governance` (the mythdao governance
+package: `MultiBeacon`, `GovernedProxy`, the five governance structures,
+`Initializable7201`, `IGovernanceAuthority`, `AuthVote`, `Committee`,
+`GovernanceExecutor`), committed as plain source rather than a submodule so the
+repo stays self-contained (the same reason `lib/forge-std` and
+`lib/openzeppelin-contracts` are the only submodules).
+
+- **Source**: `eth/utils/governance` @ `2ce3463` (mythdao-gh/eth-utils main).
+- **Tree**: `lib/governance/src/*.sol`, `lib/governance/SPEC-governance.md`.
+- **Remapping**: `governance/=../lib/governance/src/` (`contracts/foundry.toml`),
+  with `allow_paths = ["../lib/governance"]`.
+- **Used by**: `BatchHard` (a core behind a `GovernedProxy` over the `MultiBeacon`
+  id `steel.BatchHard` = id 0), `BatchHardFactory` (deploys the proxy per
+  instance), and `contracts/test/BatchHard.t.sol`.
+
+Not wrapped (immutable by design — nothing to govern; a structure over them would
+be a proof-acceptance backdoor): `CallProofVerifier`, `DirectVerifier`,
+`ZkVerifier`, `CallProofDirect`, `LightClientAnchor`, `Steel.sol` libraries,
+`BatchHardFactory` (stateless deployer), abstract `OpSteel`.
