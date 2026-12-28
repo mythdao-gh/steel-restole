@@ -11,6 +11,7 @@ codec-cbor = ["steel-core/codec-cbor"]
 
 [dependencies]
 steel-core = { workspace = true }
+alloy-primitives = { workspace = true }
 risc0-zkvm = { version = "3.0.6", default-features = false, features = ["std"] }
 risc0-zkvm-platform = { version = "2", default-features = false }
 

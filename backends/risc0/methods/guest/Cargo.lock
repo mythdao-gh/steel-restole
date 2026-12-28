@@ -3861,6 +3861,7 @@ dependencies = [
 name = "steel-risc0-core"
 version = "0.0.1"
 dependencies = [
+ "alloy-primitives",
  "risc0-zkvm",
  "risc0-zkvm-platform",
  "steel-core",

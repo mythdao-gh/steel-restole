@@ -106,3 +106,37 @@ pub fn init(
 pub fn commit_journal(commitment: &Commitment) {
     risc0_zkvm::guest::env::commit_slice(&commitment.abi_encode());
 }
+
+/// Proof-level nesting for risc0: verify an inner risc0 receipt inside the guest via
+/// [`risc0_zkvm::guest::env::verify`], which registers an *assumption* (`sys_verify_integrity`).
+/// The outer receipt then proves the inner claim, so a Steel commitment can be carried in from
+/// another risc0 proof.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Risc0InnerVerifier;
+
+impl steel_core::nested::InnerProofVerifier for Risc0InnerVerifier {
+    /// The inner journal bytes; risc0 commits `sha256(journal)` and `env::verify` takes the
+    /// journal itself (it computes the digest).
+    type Proof = Vec<u8>;
+
+    fn verify(
+        &self,
+        program_id: alloy_primitives::B256,
+        journal: &Vec<u8>,
+    ) -> Result<steel_core::nested::InnerProofStatement, steel_core::nested::InnerProofError> {
+        let image_id = risc0_zkvm::sha::Digest::from_bytes(program_id.0);
+        risc0_zkvm::guest::env::verify(image_id, journal.as_slice())
+            .map_err(|_| steel_core::nested::InnerProofError::Rejected(journal.clone()))?;
+        let digest = <risc0_zkvm::sha::Impl as risc0_zkvm::sha::Sha256>::hash_bytes(journal);
+        let mut sb = [0u8; 32];
+        sb.copy_from_slice(digest.as_bytes());
+        let statement_digest = alloy_primitives::B256::from(sb);
+        let commitment = Commitment::from_journal(journal)
+            .map_err(steel_core::nested::InnerProofError::Journal)?;
+        Ok(steel_core::nested::InnerProofStatement {
+            program_id,
+            statement_digest,
+            commitment,
+        })
+    }
+}

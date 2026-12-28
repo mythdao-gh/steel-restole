@@ -76,3 +76,52 @@ pub fn init(
 pub fn commit_journal(commitment: &Commitment) {
     zkm_zkvm::io::commit_slice(&commitment.abi_encode());
 }
+
+/// Proof-level nesting for Ziren: verify an inner Ziren proof inside the guest via the deferred
+/// proofs mechanism (`verify_zkm_proof`), which folds `(vk_hash, pv_digest)` into
+/// `DEFERRED_PROOFS_DIGEST`; the recursion layer then checks each carried proof.
+///
+/// The Ziren program id is the 32-byte `programVKey` (`vk.bytes32()`), which is the 8 KoalaBear
+/// words the syscall takes. This mirrors `eth/utils/attest/rust/attest-ziren-guest`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ZirenInnerVerifier;
+
+impl steel_core::nested::InnerProofVerifier for ZirenInnerVerifier {
+    /// The inner statement digest (Ziren's public-values digest the deferred-proof syscall binds).
+    type Proof = [u8; 32];
+
+    fn verify(
+        &self,
+        program_id: alloy_primitives::B256,
+        pv_digest: &[u8; 32],
+    ) -> Result<steel_core::nested::InnerProofStatement, steel_core::nested::InnerProofError> {
+        let vk_words = ziren_vk_words(&program_id.0);
+        zkm_zkvm::lib::verify::verify_zkm_proof(&vk_words, pv_digest);
+        Ok(steel_core::nested::InnerProofStatement {
+            program_id,
+            statement_digest: alloy_primitives::B256::from(*pv_digest),
+            commitment: steel_core::Commitment::default(),
+        })
+    }
+}
+
+/// Splits a 32-byte Ziren `programVKey` into its 8 KoalaBear words (the inverse of Ziren's
+/// `koalabears_to_bn254`): `value = sum_i word[i] * 2^(31*(7-i))`.
+///
+/// Panics if the top byte is non-zero (a valid key is a 248-bit value in a 32-byte word).
+pub fn ziren_vk_words(program_id: &[u8; 32]) -> [u32; 8] {
+    assert!(program_id[0] == 0, "programVKey exceeds 248 bits");
+    let mut rem = [0u8; 31];
+    rem.copy_from_slice(&program_id[1..]);
+    let mut words = [0u32; 8];
+    for slot in words.iter_mut().rev() {
+        let mut acc: u64 = 0;
+        for b in rem.iter_mut() {
+            let cur = (acc << 8) | u64::from(*b);
+            *b = (cur / (1 << 31)) as u8;
+            acc = cur % (1 << 31);
+        }
+        *slot = acc as u32;
+    }
+    words
+}

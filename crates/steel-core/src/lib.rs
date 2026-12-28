@@ -57,6 +57,7 @@ pub mod host;
 pub mod lightclient;
 mod merkle;
 mod mpt;
+pub mod nested;
 pub mod oracle;
 pub mod precompiles;
 pub mod serde;
@@ -444,11 +445,58 @@ impl Commitment {
         SolValue::abi_encode(self)
     }
 
+    /// Decodes a commitment from its 96-byte ABI encoding (the first `ABI_ENCODED_SIZE` bytes of a
+    /// Steel journal).
+    ///
+    /// A Steel journal is `commitment.abi_encode() || tail`; this reads the commitment head and
+    /// ignores the tail. This is what a nested verification decodes: an inner Steel proof's
+    /// journal head is the [Commitment] the inner proof attested.
+    #[inline]
+    pub fn from_journal(journal: &[u8]) -> Result<Self, CommitmentDecodeError> {
+        if journal.len() < Self::ABI_ENCODED_SIZE {
+            return Err(CommitmentDecodeError::TooShort(journal.len()));
+        }
+        let (id, digest, config_id) =
+            <(U256, B256, B256) as SolValue>::abi_decode(&journal[..Self::ABI_ENCODED_SIZE])
+                .map_err(|_| CommitmentDecodeError::Malformed)?;
+        Ok(Self {
+            id,
+            digest,
+            configID: config_id,
+        })
+    }
+
     /// Packs a `u64` identifier and a `u16` version into a single `U256` value.
     const fn encode_id(id: u64, version: u16) -> U256 {
         U256::from_limbs([id, 0, 0, (version as u64) << 48])
     }
 }
+
+/// Failure to decode a [Commitment] from a Steel journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitmentDecodeError {
+    /// The journal is shorter than the 96-byte commitment head.
+    TooShort(usize),
+    /// The commitment head is not a valid ABI encoding of `(uint256, bytes32, bytes32)`.
+    Malformed,
+}
+
+impl fmt::Display for CommitmentDecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort(len) => {
+                write!(
+                    f,
+                    "journal too short for a commitment: {len} < {}",
+                    Commitment::ABI_ENCODED_SIZE
+                )
+            }
+            Self::Malformed => f.write_str("journal commitment head is not valid ABI"),
+        }
+    }
+}
+
+impl Error for CommitmentDecodeError {}
 
 impl Debug for Commitment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

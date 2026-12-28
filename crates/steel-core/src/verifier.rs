@@ -79,6 +79,25 @@ impl<'a, F: EvmFactory> SteelVerifier<&'a GuestEvmEnv<F>> {
         self.verify_with_config_id(commitment, self.env.commit.configID);
     }
 
+    /// Verifies a Steel **journal**'s commitment head in the guest — the nested-commitment entry
+    /// point.
+    ///
+    /// A Steel journal is `commitment.abi_encode() || tail`; this decodes the 96-byte commitment
+    /// head ([`Commitment::from_journal`]) and verifies it against this environment (see
+    /// [`SteelVerifier::verify`]), ignoring the tail. This is "run the commitment verifier within
+    /// Steel itself": the verification is the same code path the on-chain `Steel.sol` validator
+    /// runs, so a nested commitment check needs no new verifier.
+    ///
+    /// Panics if the commitment does not verify (like [`SteelVerifier::verify`]); returns the
+    /// decoded commitment on success so the caller can record it in a
+    /// [`crate::nested::NestedTail`].
+    #[inline]
+    pub fn verify_journal(&self, journal: &[u8]) -> Commitment {
+        let commitment = Commitment::from_journal(journal).expect("journal commitment head");
+        self.verify(&commitment);
+        commitment
+    }
+
     /// Verifies the commitment in the guest against an explicitly provided configuration ID,
     /// and panics on failure.
     pub fn verify_with_config_id(&self, commitment: &Commitment, config_id: B256) {

@@ -118,3 +118,41 @@ impl OracleTransport for Sp1PrefetchedTransport {
 pub fn commit_journal(commitment: &Commitment) {
     sp1_zkvm::io::commit_slice(&commitment.abi_encode());
 }
+
+/// Proof-level nesting for SP1: verify an inner SP1 proof inside the guest via
+/// `syscall_verify_sp1_proof`, which updates `DEFERRED_PROOFS_DIGEST` with
+/// `p2_hash(prev || vk_digest || pv_digest)`; the recursion layer checks it.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Sp1InnerVerifier;
+
+impl steel_core::nested::InnerProofVerifier for Sp1InnerVerifier {
+    /// The inner proof's 32-byte public-values digest (SP1's `pv_digest`).
+    type Proof = [u8; 32];
+
+    fn verify(
+        &self,
+        program_id: alloy_primitives::B256,
+        pv_digest: &[u8; 32],
+    ) -> Result<steel_core::nested::InnerProofStatement, steel_core::nested::InnerProofError> {
+        // sp1_zkvm takes (vk_digest: [u64; 4], pv_digest: [u64; 4]) little-endian words.
+        let vk: [u64; 4] = u64_words(&program_id.0);
+        let pv: [u64; 4] = u64_words(pv_digest);
+        sp1_zkvm::syscalls::syscall_verify_sp1_proof(&vk, &pv);
+        Ok(steel_core::nested::InnerProofStatement {
+            program_id,
+            statement_digest: alloy_primitives::B256::from(*pv_digest),
+            commitment: steel_core::Commitment::default(),
+        })
+    }
+}
+
+/// The 32 bytes as 4 little-endian `u64` words (SP1's syscall argument layout).
+fn u64_words(bytes: &[u8; 32]) -> [u64; 4] {
+    let mut out = [0u64; 4];
+    for (i, w) in out.iter_mut().enumerate() {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&bytes[i * 8..(i + 1) * 8]);
+        *w = u64::from_le_bytes(b);
+    }
+    out
+}

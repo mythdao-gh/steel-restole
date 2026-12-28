@@ -11,7 +11,8 @@ codec-cbor = ["steel-core/codec-cbor"]
 
 [dependencies]
 steel-core = { workspace = true }
-sp1-zkvm = { version = "6.10", default-features = false, features = ["lib"] }
+alloy-primitives = { workspace = true }
+sp1-zkvm = { version = "6.10", default-features = false, features = ["lib", "verify"] }
 
 [target.'cfg(not(target_os = "zkvm"))'.dependencies]
 # sp1-zkvm builds on the host too (its guest-only bits are cfg-gated)

@@ -1,6 +1,7 @@
 # Plan: PSE SpeakUp (research) + nested proof chaining (verify a Steel commitment inside a proof)
 
-Two related additions, planned only (nothing implemented):
+Two related additions — **nested commitments implemented** (steps 1, 3 adapters, 4 are landed; see
+§4 status), SpeakUp research still planned:
 
 1. **Nested proof chaining**: a zkVM guest verifies a Steel commitment *inside* the proof, so one
    outer proof carries "this block's state was read, and here is the proof that the block is
@@ -432,16 +433,25 @@ not a production backend, and should not be advertised as one.
 
 ## 4. Order
 
-1. **Nested commitment (Steel-verifies-Steel)** — `SteelVerifiedCommit` + journal tail, using the
-   existing `SteelVerifier::new(&env).verify(&inner)`; unit test: an inner commitment checked
-   inside an outer env, plus the "outside the EIP-2935/EIP-4788 window is rejected" case. No
-   backend work yet, no new verifier.
-2. **risc0 adapter** (`env::verify`, assumption) + an e2e test (inner Steel read, outer guest
-   verifies the inner receipt). This is the smallest true "Steel commitment verified in the proof".
-3. **Ziren + SP1 adapters** (`verify_zkm_proof` / `syscall_verify_sp1_proof`, deferred proofs) +
-   e2e, mirroring `eth/utils/attest/rust/attest-ziren-guest`'s two-inner-proofs pattern.
-4. **Journal tail + Foundry tests** — no `Steel.sol` change: the outer commitment stays version
-   0/1 (or 3) and the inner statement rides in the journal tail (OQ-5, settled).
+**Status (2026-12-28): steps 1, 3 (adapters) and 4 are landed.**
+
+1. ✅ **Nested commitment (Steel-verifies-Steel)** — `crates/steel-core/src/nested.rs`
+   (`InnerProofStatement`, `InnerProofVerifier`, `InnerProofError`, `NestedTail`,
+   `nested_journal` / `decode_nested_journal`, `SteelVerifiedCommit`) +
+   `Commitment::from_journal` (`crates/steel-core/src/lib.rs`) +
+   `SteelVerifier::verify_journal` (`crates/steel-core/src/verifier.rs`). Unit tests in
+   `nested.rs` (4) and anvil integration tests in `crates/steel-core/tests/nested.rs` (4): a real
+   Prague anvil env where an inner commitment verifies inside the outer env, a wrong digest is
+   rejected, a foreign configID is rejected, and the nested journal round-trips.
+2. ⏳ **risc0 adapter** (`Risc0InnerVerifier`, `env::verify` assumption) — implemented in
+   `backends/risc0/core`; needs a guest e2e (inner Steel read, outer guest verifies the inner
+   receipt).
+3. ✅ **Ziren + SP1 adapters** — `ZirenInnerVerifier` (`verify_zkm_proof`, `verify` feature on
+   `zkm-zkvm`, plus `ziren_vk_words`) in `backends/ziren/core`, `Sp1InnerVerifier`
+   (`syscall_verify_sp1_proof`, `verify` feature on `sp1-zkvm`) in `backends/sp1/core`. Guest
+   e2e still to write (the attest repo's two-inner-proofs pattern is the template).
+4. ✅ **Journal tail** — no `Steel.sol` change: the outer commitment stays version 0/1 (or 3) and
+   the inner statement rides in `NestedTail` (OQ-5, settled).
 5. **Light-client arm**: implement the ETH2 `hash_to_g2` (or plug in a vetted BLS12-381
    implementation) so `CommitmentVersion::LightClient` verifies real sync-committee updates; then a
    nested test can prove a *historical* block via the light client inside the proof.

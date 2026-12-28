@@ -2748,6 +2748,7 @@ dependencies = [
  "getrandom 0.3.4",
  "rand 0.8.8",
  "sha2",
+ "slop-algebra",
  "sp1-lib",
  "sp1-primitives",
 ]
@@ -2840,6 +2841,7 @@ dependencies = [
 name = "steel-sp1-core"
 version = "0.0.1"
 dependencies = [
+ "alloy-primitives",
  "sp1-zkvm",
  "steel-core",
 ]

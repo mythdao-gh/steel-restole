@@ -7117,8 +7117,11 @@ name = "steel-callproof"
 version = "0.0.1"
 dependencies = [
  "alloy-primitives",
+ "alloy-rpc-types",
  "alloy-sol-types",
+ "miniz_oxide",
  "serde",
+ "sha2 0.10.9",
  "steel-core",
 ]
 
@@ -7189,6 +7192,7 @@ dependencies = [
 name = "steel-ziren-core"
 version = "0.0.1"
 dependencies = [
+ "alloy-primitives",
  "steel-core",
  "zkm-zkvm",
 ]
@@ -9239,6 +9243,8 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "lazy_static",
+ "p3-field",
+ "p3-koala-bear",
  "rand 0.8.8",
  "serde",
  "sha2 0.10.9",
