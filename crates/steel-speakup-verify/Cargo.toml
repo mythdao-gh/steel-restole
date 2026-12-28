@@ -1,0 +1,42 @@
+[package]
+name = "steel-speakup-verify"
+description = "Run PSE SpeakUp's (mpz) VOLE verifier inside a zkVM guest: the transcript is verified with the designated-verifier secret as a private witness, and only the revealed statement is committed."
+version = "0.0.1"
+edition = { workspace = true }
+license = { workspace = true }
+
+[features]
+default = []
+# Enables the real mpz verifier (pulls the mpz crates). Off by default so the
+# crate's own statement/journal layout stays buildable everywhere; the spike
+# tests enable it.
+mpz = [
+    "dep:mpz-zk-core",
+    "dep:mpz-fields",
+    "dep:mpz-circuits",
+    "dep:mpz-core",
+    "dep:rand_chacha",
+    "dep:blake3",
+]
+
+[dependencies]
+steel-core = { workspace = true }
+alloy-primitives = { workspace = true }
+alloy-sol-types = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+mpz-zk-core = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935", optional = true }
+mpz-fields = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935", optional = true }
+mpz-circuits = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935", optional = true }
+mpz-core = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935", optional = true }
+rand_chacha = { version = "0.9", optional = true }
+blake3 = { version = "1.8", optional = true }
+
+[dev-dependencies]
+# the spike's tests exercise the real verify with random correlations
+mpz-zk-core = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935" }
+mpz-fields = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935" }
+mpz-circuits = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935" }
+mpz-core = { git = "https://github.com/privacy-ethereum/mpz", rev = "9f616807442beda2bd3f982e2d78e43a1aad7935" }
+rand = "0.9"
+rand_chacha = "0.9"
+blake3 = "1.8"

@@ -54,6 +54,7 @@ pub mod event;
 pub mod history;
 #[cfg(feature = "host")]
 pub mod host;
+pub mod journal;
 pub mod lightclient;
 mod merkle;
 mod mpt;

@@ -1,7 +1,9 @@
 # Plan: PSE SpeakUp (research) + nested proof chaining (verify a Steel commitment inside a proof)
 
-Two related additions — **nested commitments implemented** (steps 1, 3 adapters, 4 are landed; see
-§4 status), SpeakUp research still planned:
+Two related additions — **nested commitments implemented** (steps 1, 3 adapters, 4 are landed), the
+**SpeakUp spike** (`crates/steel-speakup-verify`) and the **cross-verifier tooling**
+(`crates/steel-core/src/journal.rs` + `contracts/src/ReceiptValidators.sol`) are landed too; see §4
+status and `backends/speakup/README.md`:
 
 1. **Nested proof chaining**: a zkVM guest verifies a Steel commitment *inside* the proof, so one
    outer proof carries "this block's state was read, and here is the proof that the block is
@@ -433,7 +435,8 @@ not a production backend, and should not be advertised as one.
 
 ## 4. Order
 
-**Status (2026-12-28): steps 1, 3 (adapters) and 4 are landed.**
+**Status (2026-12-28): steps 1, 3 (adapters) and 4 are landed; the SpeakUp spike and the
+cross-verifier tooling are landed as well (see the last two items).**
 
 1. ✅ **Nested commitment (Steel-verifies-Steel)** — `crates/steel-core/src/nested.rs`
    (`InnerProofStatement`, `InnerProofVerifier`, `InnerProofError`, `NestedTail`,
@@ -455,8 +458,17 @@ not a production backend, and should not be advertised as one.
 5. **Light-client arm**: implement the ETH2 `hash_to_g2` (or plug in a vetted BLS12-381
    implementation) so `CommitmentVersion::LightClient` verifies real sync-committee updates; then a
    nested test can prove a *historical* block via the light client inside the proof.
-6. **SpeakUp research spike** (§3) in parallel: read the demo's `speakup-wasm` + a wasm32 Steel
-   build, write the research note, decide whether a guest crate is worth it.
+6. ✅ **SpeakUp verifier-in-witness spike** — `crates/steel-speakup-verify` (`mpz` feature):
+   `SpeakUpStatement` (64-byte journal head) + `mpz_verify::Transcript` which re-runs the real
+   `mpz-zk-core` verifier over a transcript with `Δ`/keys as witness. `tests/verify_in_witness.rs`
+   (5 tests, `--features mpz`): honest transcript verifies; corrupted gate key / assertion hash /
+   input wire rejected. Notes in `backends/speakup/README.md`.
+7. ✅ **Cross-verifier tooling** — `crates/steel-core/src/journal.rs` (the per-backend journal
+   digest table: risc0/Ziren/SP1 `sha256`, Airbender `keccak256`; `ReceiptValidator` trait;
+   `CrossVerifier` fan-in) and `contracts/src/ReceiptValidators.sol`
+   (`Risc0ReceiptValidator`, `Sha256ReceiptValidator`, `AirbenderReceiptValidator`,
+   `CompositeReceipts`) with 8 Rust + 11 Foundry tests. A consumer takes the journal as **bytes**
+   and points its `receipts` at whichever adapter/composite matches the backend(s) it accepts.
 
 **OQ-5 (settled)**: no `CommitmentVersion::Chained` — the outer commitment is the ordinary v0/v1
 (or v3), and the inner statement rides in the journal tail (the same convention `CallProof`
