@@ -143,20 +143,22 @@ can be checked against the same bytes:
 
 ## Governance package (G-8)
 
-`lib/governance/` is a copy of `eth/utils/governance` (the mythdao governance
-package: `MultiBeacon`, `GovernedProxy`, the five governance structures,
-`Initializable7201`, `IGovernanceAuthority`, `AuthVote`, `Committee`,
-`GovernanceExecutor`), committed as plain source rather than a submodule so the
-repo stays self-contained (the same reason `lib/forge-std` and
-`lib/openzeppelin-contracts` are the only submodules).
+`lib/governance` is a **git submodule** of the standalone
+[`mythdao-gh/governance`](https://github.com/mythdao-gh/governance) repository
+(split out of `eth/utils/governance`): `MultiBeacon`, `GovernedProxy`, the five
+governance structures, `Initializable7201`, `IGovernanceAuthority`, `AuthVote`,
+`Committee`, `GovernanceExecutor`.
 
-- **Source**: `eth/utils/governance` @ `2ce3463` (mythdao-gh/eth-utils main).
-- **Tree**: `lib/governance/src/*.sol`, `lib/governance/SPEC-governance.md`.
-- **Remapping**: `governance/=../lib/governance/src/` (`contracts/foundry.toml`),
-  with `allow_paths = ["../lib/governance"]`.
+- **Submodule**: `lib/governance` -> `https://github.com/mythdao-gh/governance`.
+- **Pinned commit**: `a66909fee1027e53ab7b41ac2511cc9f9185af10`
+  (`main`, "standalone: forge-std as a submodule at lib/forge-std").
+- **Remapping**: `governance/=../lib/governance/src/` (`contracts/foundry.toml`).
+- **Normative spec**: `lib/governance/spec/SPEC-governance.md`.
 - **Used by**: `BatchHard` (a core behind a `GovernedProxy` over the `MultiBeacon`
   id `steel.BatchHard` = id 0), `BatchHardFactory` (deploys the proxy per
   instance), and `contracts/test/BatchHard.t.sol`.
+- **Init**: `git submodule update --init --recursive` alongside `lib/forge-std`
+  and `lib/openzeppelin-contracts` (the only three submodules).
 
 Not wrapped (immutable by design — nothing to govern; a structure over them would
 be a proof-acceptance backdoor): `CallProofVerifier`, `DirectVerifier`,

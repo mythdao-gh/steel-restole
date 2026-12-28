@@ -7,7 +7,6 @@ remappings = [
     "openzeppelin/contracts/=../lib/openzeppelin-contracts/contracts/",
     "governance/=../lib/governance/src/",
 ]
-allow_paths = ["../lib/governance"]
 evm_version = "prague"
 
 [fmt]
