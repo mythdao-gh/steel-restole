@@ -117,9 +117,16 @@ Today steel-restole has three flavours of "the block is canonical":
 | `Beacon` (1) / `Consensus` (2) | on-chain EIP-4788 beacon-roots contract | ≤ 8191 blocks old | `Steel.sol` `validateBeaconCommitment` |
 | `LightClient` (3) | **in-proof** (sync-committee chain from a pinned anchor) | anchor pinned by the verifier | `steel-core::lightclient` + `contracts/src/LightClient.sol` |
 
-What is missing is the fourth: **a proof of a proof** — the outer guest receiving an inner proof
-(risc0 receipt, Ziren compact-shrink, SP1 proof, LeanVM stage-3, …) and verifying it *inside* the
-guest, then using the inner proof's committed statement as a fact of the outer one.
+What is missing is the fourth: **nested commitments** — the outer guest verifying an inner
+commitment *inside Steel itself*, using `SteelVerifier::new(&env).verify(&inner)` against the
+outer env's own EIP-2935 history contract / EIP-4788 beacon-roots contract (§2.3). That is the
+same code path the chain runs, so the nested check needs no new verifier and no new Solidity.
+The proof-level arm (verifying an inner *proof* — a risc0 receipt, a Ziren deferred proof, an SP1
+proof, a SpeakUp verifier run — §2.1/§2.2) composes with it: verify the inner proof, then
+Steel-verify the commitment it carries.
+
+So: **nested commitments use Steel to run the commitment verifier within Steel itself** (§2.3),
+and the generic proof-level seam (§2.1) is what brings an outer statement in from another VM.
 
 ### 2.1 The seam
 
@@ -171,68 +178,106 @@ the work is a thin adapter + the composition semantics. That is the good news: t
 commitment in the proof" is not a new cryptographic construction, it is:
 
 ```text
-outer guest:
-  for each inner (program_id, journal):
-      inner_verifier.verify(program_id, proof)        // one syscall
+outer Steel guest:
+  for each inner (program_id, journal, proof):
+      inner_verifier.verify(program_id, proof)        // proof-level arm (syscall, §2.2)
       let c = Commitment::from_journal(journal)       // decode, shared
-      SteelVerifier::new(&env).verify(&c)             // or the light-client chain (lightclient module)
-  ...apply the outer Steel state reads, commit the outer journal...
+      SteelVerifier::new(&env).verify(&c)             // ← nested commitment check (§2.3)
+  ...apply the outer Steel state reads, commit the outer journal (+ inner statement tail)...
 ```
 
-### 2.3 The nested-commitment design
+### 2.3 The nested-commitment design — Steel verifies the commitment inside Steel
 
-There are two distinct things "nested proof chaining" can mean, and the plan should build both,
-because they answer different questions:
+The nesting is **not a new verifier**: Steel already ships the in-guest commitment verifier.
+`SteelVerifier::new(&env).verify(&commitment)` (`crates/steel-core/src/verifier.rs`) checks a
+commitment *from inside a Steel guest*, against the outer env's own state:
 
-**(a) Proof-level nesting (verify the inner *proof*).**
-The outer guest verifies an inner proof and *uses its statement* (e.g. "the inner proof did a Steel
-read and committed this commitment/journal"). The outer journal then contains the inner
-statement digest (or the inner commitment) as a fact. This is the generic composition the attest
-aggregator already does (`eth/utils/attest`): one proof attests a set of `(programId,
-statementDigest)` pairs.
+- `CommitmentVersion::Block` (0) → the outer env's **EIP-2935 history storage contract**
+  (`HistoryStorageContract`) when the spec has EIP-2935, else `BLOCKHASH` within 256 blocks;
+- `Beacon` (1) → the outer env's **EIP-4788 beacon-roots contract** (`BeaconRootsContract`);
+- `LightClient` (3) → nothing to check against chain state (the chain was verified in-proof);
+- always: `commitment.configID == config_id`.
 
-**(b) Commitment-level nesting (verify the *Ethereum* fact inside the proof).**
-The inner proof is a *Steel* proof; the outer guest wants "the block is canonical", and verifies
-it either by (i) a syscall to the inner proof (§2.2), or (ii) **light-client chaining** — the
-`CommitmentVersion::LightClient` path already in `steel-core::lightclient`, which verifies a
-sync-committee chain *inside* the proof with no inner proof at all. Light-client chaining is the
-"cheap" form (no second VM), proof nesting is the "general" form (works for any statement, not
-just beacon chains).
+So "run the commitment verifier within Steel itself" is:
 
-The plan: implement **(a)** as the `InnerProofVerifier` seam + one adapter per backend, and
-express **(b)** as a `BlockHeaderCommit` that wraps an inner verifier (see the type below), so
-"this block is canonical because an inner proof says so" composes with Steel's existing
-`ComposeInput`/`EvmInput` machinery.
+```text
+outer Steel guest (any backend: risc0 / Ziren / Airbender / SP1)
+  env   = outer EthEvmInput.into_env(&chain_spec)     // the outer block, its state, its history
+  inner = Commitment::from_journal(inner_journal)      // the inner Steel proof's 96-byte journal
+  SteelVerifier::new(&env).verify(&inner)              // ← the nested verification, in-guest
+  // ... outer reads against env, commit the outer journal ...
+```
+
+Why this is the right primitive (and why it needs no new crypto):
+
+1. **It is the same code path as on-chain validation.** `SteelVerifier` is the guest mirror of
+   `Steel.sol`'s `validateCommitment`: the EIP-2935 history contract and the EIP-4788 beacon-roots
+   contract are *real contracts in the outer env's state*, reached through the same `Contract`
+   machinery every Steel read uses. A nested commitment validated in-guest is therefore validated
+   by exactly the rules the chain would apply — the outer proof just proves that check.
+2. **It is bounded by the outer env's history window.** The EIP-2935 ring buffer holds 8191
+   block hashes and the EIP-4788 ring 8191 beacon roots, so a nested v0/v1 commitment can be
+   checked *only* for blocks inside the outer env's window (relative to the outer block). That is
+   a real constraint: "verify a commitment to an old block" is the light-client arm (§4 step 5),
+   not this one. The nested arm is for **recent** blocks — the common case (an inner proof pinned
+   to a block a few hundred blocks back, verified inside a fresh outer proof).
+3. **The trust chain is the receipt, twice.** The outer receipt authenticates the outer journal;
+   the outer journal's commitment is validated on-chain (v0/v1 as usual, or v3 via the light
+   client). The inner statement is only visible to the outer proof, so a consumer that needs it
+   reads it from the journal tail (see below). No new on-chain verifier is required for the
+   nested check itself.
+
+The pieces to add are therefore small:
 
 ```rust
-/// A commitment that an inner proof attests this block is canonical (nested chaining).
-pub struct ChainedCommit<V: InnerProofVerifier> {
-    verifier: V,
-    program_id: B256,        // the inner Steel guest's image id / programVKey
-    inner_proof: V::Proof,   // risc0 receipt / Ziren deferred proof / SP1 proof
-    /// The inner proof's journal is the inner Steel commitment; the outer *also* does its own
-    /// check (configID) and pins the inner commitment to this header.
+/// The nested check, carried alongside the outer commitment so a consumer can see which inner
+/// Steel commitment was verified. The verification itself is `SteelVerifier::verify` — this type
+/// only records what was checked, for the journal tail.
+pub struct SteelVerifiedCommit {
+    /// The inner Steel proof's commitment (decoded from its journal; `Commitment::from_journal`
+    /// is a new small helper: the 96-byte `abi_encode()` of a `Commitment`).
+    pub inner: Commitment,
+    /// The inner proof's program id (risc0 image id / Ziren programVKey / SP1 vkey) and journal
+    /// digest, for the tail — so the consumer knows *which* inner proof was checked.
+    pub inner_program_id: B256,
+    pub inner_journal_digest: B256,
 }
 
-impl<H, V: InnerProofVerifier> BlockHeaderCommit<H> for ChainedCommit<V> {
+impl<H: EvmBlockHeader> BlockHeaderCommit<H> for SteelVerifiedCommit {
     fn commit(self, header: &Sealed<H>, config_id: B256) -> Commitment {
-        let stmt = self.verifier.verify(self.program_id, &self.inner_proof).expect("inner proof");
-        // the inner statement must be about *this* header: its commitment's digest == header hash
-        assert_eq!(stmt.commitment.digest, header.seal());
-        Commitment::new(/* version queued: Chained >= 4 */, header.number(), header.seal(), config_id)
+        // `SteelVerifier::new(&env).verify(&self.inner)` was run by the guest before committing;
+        // this returns the ordinary outer commitment (the outer env's header), version 0.
+        Commitment::new(CommitmentVersion::Block as u16, header.number(), header.seal(), config_id)
     }
 }
 ```
 
-**On-chain side**: the nested commitment needs no new on-chain verification *if* the outer proof
-is verified as usual (the outer journal's commitment is version 0/1/3 and the outer receipt is
-checked); the inner proof's statement is only visible in the outer journal, so a consumer that
-needs the inner statement must read it from the journal (like `CallProof`'s tail). Alternatively,
-the outer journal can carry the inner statement digest, and the consumer checks "the outer receipt
-for image X committed a journal whose tail is (innerProgramId, innerStatementDigest)". That is the
-existing receipt-authenticates-journal rule (`PORTING.md` "Authenticating a journal on-chain").
-No new Solidity verifier is needed if we keep the journal to the existing 96 bytes + a tail —
-but a new `Steel.sol` branch *is* needed if we introduce `CommitmentVersion::Chained = 4`.
+Two shapes, both using the same `SteelVerifier`:
+
+**(a) Steel verifies a Steel commitment (the nested check).**
+The outer guest does its own read against `env` *and* verifies the inner Steel commitment with
+`SteelVerifier::new(&env).verify(&inner)`. The outer journal is
+`outer_commitment ‖ abi_encode_params((innerProgramId, innerJournalDigest))` — the 96-byte
+commitment as always plus a tail carrying which inner proof was checked (the same tail convention
+`CallProof` already uses; the receipt-authenticates-journal rule from `PORTING.md` applies).
+
+**(b) Chained commitments as the *outer* statement (proof-level nesting, §2.2).**
+When the inner proof is not a Steel commitment but an arbitrary inner proof (a risc0 receipt, a
+Ziren deferred proof, an SP1 proof, a SpeakUp-verifier run), the outer guest verifies it with
+`InnerProofVerifier` (§2.1) and *then* runs `SteelVerifier::new(&env).verify(&inner_commitment)`
+on the commitment that proof attests. So the two arms compose: syscall-verify the inner proof,
+then Steel-verify the commitment it carries.
+
+**What this means for the on-chain side.** No new `CommitmentVersion` and no new `Steel.sol`
+branch are needed for the nested check: the outer commitment stays version 0/1 (validated as
+today), and the inner statement lives in the journal tail (readable by a consumer, authenticated
+by the outer receipt). `CommitmentVersion::Chained = 4` is therefore **not** proposed; the
+journal tail is enough, and it keeps `Steel.sol` untouched.
+
+**What is *not* covered by this arm**: verifying a commitment to a block outside the outer env's
+EIP-2935/EIP-4788 window (needs the light client, §4 step 5), and verifying a commitment whose
+`configID` differs from the outer env's chain (the `SteelVerifier` config check rejects it —
+correctly: a proof for another chain is a different statement).
 
 ### 2.4 The SpeakUp-in-Ziren instance — the zkVM-run verifier
 
@@ -322,14 +367,14 @@ So the honest plan for the SpeakUp arm is:
 
 | path | what |
 | --- | --- |
-| `crates/steel-core/src/nested.rs` | `InnerProofStatement`, `InnerProofVerifier`, `InnerProofError`, `ChainedCommit` (a `BlockHeaderCommit`), journal tail encoding for the inner statement |
-| `crates/steel-core/src/lib.rs` | `CommitmentVersion::Chained = 4` (if the commitment version carries it) |
+| `crates/steel-core/src/nested.rs` | `InnerProofStatement`, `InnerProofVerifier`, `InnerProofError` (proof-level arm), `SteelVerifiedCommit` (the in-guest Steel-verifies-Steel arm), journal tail encoding for the inner statement |
+| `crates/steel-core/src/verifier.rs` | nothing new — `SteelVerifier::verify` is the nested verifier; add a doc note that it is the in-guest mirror of `Steel.sol`'s `validateCommitment` and is used for nested checks |
 | `backends/risc0/core/` | `Risc0InnerVerifier`: `env::verify(image_id, journal)` (assumption) + receipt-integrity variant |
 | `backends/ziren/core/` | `ZirenInnerVerifier`: `verify_zkm_proof(vk_words, pv_digest)` (deferred proofs) |
 | `backends/sp1/core/` | `Sp1InnerVerifier`: `syscall_verify_sp1_proof(vk_digest, pv_digest)` |
 | `crates/steel-core/src/nested/tests` | unit tests with a fake verifier (statement → commitment) |
 | `backends/*/methods/tests/nested.rs` | e2e: an inner Steel guest proof verified in the outer guest, on each backend |
-| `contracts/src/Steel.sol` | `validateChainedCommitment` (version 4): configID + digest check against `header.number()` (the digest is the *execution block hash*, same as version 0; the "why canonical" is the inner proof, visible in the journal tail) |
+| `contracts/src/Steel.sol` | **no change** — the outer commitment stays version 0/1 (or 3 via the light client); the inner statement is a journal tail (receipt-authenticated, like `CallProof`) |
 | `conformance/src/nested.rs` | a shared vector: inner Steel read + outer proof committing `(innerProgramId, innerStatementDigest)` |
 | `crates/steel-speakup-verify/` (or `backends/speakup/verify/`) | the §2.4 pattern: a guest that re-runs the `mpz-zk` verifier over a SpeakUp transcript with `Δ`/keys as private witness and commits `(speakup program id, revealed statement digest, optional Steel commitment)` |
 | `backends/ziren/methods/tests/speakup_verify.rs` | the motivating instance: Ziren outer guest runs the SpeakUp verifier in-witness; the Ziren receipt is the publicly verifiable object |
@@ -387,30 +432,30 @@ not a production backend, and should not be advertised as one.
 
 ## 4. Order
 
-1. **Nested-proof seam** (`crates/steel-core/src/nested.rs`, `InnerProofVerifier`,
-   `ChainedCommit`) + fake-verifier unit tests. No backend work yet.
+1. **Nested commitment (Steel-verifies-Steel)** — `SteelVerifiedCommit` + journal tail, using the
+   existing `SteelVerifier::new(&env).verify(&inner)`; unit test: an inner commitment checked
+   inside an outer env, plus the "outside the EIP-2935/EIP-4788 window is rejected" case. No
+   backend work yet, no new verifier.
 2. **risc0 adapter** (`env::verify`, assumption) + an e2e test (inner Steel read, outer guest
    verifies the inner receipt). This is the smallest true "Steel commitment verified in the proof".
 3. **Ziren + SP1 adapters** (`verify_zkm_proof` / `syscall_verify_sp1_proof`, deferred proofs) +
    e2e, mirroring `eth/utils/attest/rust/attest-ziren-guest`'s two-inner-proofs pattern.
-4. **`Steel.sol` version 4** + journal tail + Foundry tests (or keep version 0 and carry the
-   inner statement only in the tail — decide when the seam exists; see OQ-5).
+4. **Journal tail + Foundry tests** — no `Steel.sol` change: the outer commitment stays version
+   0/1 (or 3) and the inner statement rides in the journal tail (OQ-5, settled).
 5. **Light-client arm**: implement the ETH2 `hash_to_g2` (or plug in a vetted BLS12-381
    implementation) so `CommitmentVersion::LightClient` verifies real sync-committee updates; then a
    nested test can prove a *historical* block via the light client inside the proof.
 6. **SpeakUp research spike** (§3) in parallel: read the demo's `speakup-wasm` + a wasm32 Steel
    build, write the research note, decide whether a guest crate is worth it.
 
-**OQ-5**: whether a nested commitment deserves `CommitmentVersion::Chained = 4` (a new on-chain
-dispatch + Solidity validator) or is "version 0 + a journal tail carrying the inner statement".
-The tail is cheaper (no new contract branch) and matches `CallProof`'s segmented tail; the version
-is more explicit. Lean: tail, unless the digest's *meaning* differs (a nested block hash is still
-a block hash for `validateBlockCommitment`; the inner proof is the extra evidence).
+**OQ-5 (settled)**: no `CommitmentVersion::Chained` — the outer commitment is the ordinary v0/v1
+(or v3), and the inner statement rides in the journal tail (the same convention `CallProof`
+already uses; the receipt authenticates the tail). This keeps `Steel.sol` untouched.
 
-**OQ-6**: should `ChainedCommit` require the inner statement's commitment to equal the *outer*
-header (as the sketch does), or allow the inner proof to be about an *ancestor* (a chain of
-blocks)? The light-client module already does multi-hop; the nested arm can start single-hop and
-compose.
+**OQ-6**: should `SteelVerifiedCommit` require the inner commitment to be about the *outer* header
+(same block) or allow an *ancestor* (a chain)? The EIP-2935/EIP-4788 windows already bound how far
+back the inner block may be; start with "any block inside the outer env's window" (which is what
+`SteelVerifier` checks) and let the light-client arm cover older ones.
 
 ---
 
@@ -424,6 +469,11 @@ compose.
 - Ziren guest has `zkm_zkvm::lib::verify::verify_zkm_proof` (deferred proofs); precedent in
   `eth/utils/attest/rust/attest-ziren-guest` (two inner proofs, aggregate digest, 409k
   instructions, shrink proof exported separately).
+- `SteelVerifier::new(&env).verify(&commitment)` is the in-guest commitment verifier already in
+  `steel-core` (configID + EIP-2935 history contract / BLOCKHASH for v0, EIP-4788 beacon-roots for
+  v1, nothing for v3); the host preflight mirror is `SteelVerifier::preflight`. EIP-2935 holds
+  8191 block hashes and EIP-4788 holds 8191 beacon roots, so a nested v0/v1 check is bounded by
+  the outer env's window.
 - `steel-core::lightclient` exists with `BeaconHeader::hash_tree_root`, `fork_data_root`,
   `LightClientChain::verify`, `LightClientCommit: BlockHeaderCommit`, and a fail-closed BLS
   `hash_to_g2` stub; on-chain `Steel.sol` has `validateLightClientCommitment` + `LightClientAnchor`.
