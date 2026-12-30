@@ -19,7 +19,6 @@
 //! result. Postcard is forced for fixtures (compact, schema-less) so they stay cross-comparable;
 //! the production CBOR default is checked separately for codec swap-ability.
 
-pub mod blobgit;
 pub mod callproof;
 
 use alloy_primitives::U256;

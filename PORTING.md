@@ -331,5 +331,5 @@ SP1 therefore runs the oracle protocol **pre-fetched** (`backends/sp1`):
    the responses out in order, one per `roundtrip`. The guest validates every proof as on the other
    backends (the transport is a fetch channel, never a trust boundary).
 
-Guest binaries mirror risc0's (`callproof`, `blobgit`, `conformance`); the journal commit is
+Guest binaries mirror risc0's (`callproof`, `conformance`); the journal commit is
 `sp1_zkvm::io::commit_slice(&journal)` -> SP1 public values.

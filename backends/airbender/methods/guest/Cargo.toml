@@ -13,6 +13,5 @@ airbender = { git = "https://github.com/matter-labs/airbender-platform", tag = "
 steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard", "codec-cbor"] }
 steel-airbender-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
-steel-blobgit = { path = "../../../../crates/steel-blobgit" }
 steel-callproof = { path = "../../../../crates/steel-callproof" }
 alloy-primitives = { version = "1.5" }

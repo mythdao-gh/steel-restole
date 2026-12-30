@@ -12,7 +12,6 @@ publish = false
 steel-core = { path = "../../../../crates/steel-core", features = ["codec-postcard", "codec-cbor"] }
 steel-sp1-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
-steel-blobgit = { path = "../../../../crates/steel-blobgit" }
 steel-callproof = { path = "../../../../crates/steel-callproof" }
 sp1-zkvm = { version = "6.10", default-features = false, features = ["lib"] }
 alloy-primitives = { version = "1.5", default-features = false }

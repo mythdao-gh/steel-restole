@@ -14,8 +14,8 @@ checks. **No host preflight**: the guest pulls chain state through the VM via a 
 ```text
 crates/steel-core/      vendored zkVM-agnostic Steel v3 core (no zkVM deps)
 crates/steel-guest-test/ shared demo + conformance app logic for guests
-crates/steel-blobgit/    permanent guest app: prove a BlobGit repo's refs + anchor at a block
 crates/steel-callproof/  permanent guest app: prove calls + returns (arbitrary gas; segmented calldata)
+# (blob-git's guest app + contracts live in mythdao-gh/blobgit; it depends on this repo)
 crates/steel-*/          each is a reusable service (not an example); see the crate docs
 backends/risc0/         risc0 backend (stable toolchain, in the root workspace)
 backends/ziren/         Ziren (zkMIPS) backend (separate workspace, nightly)

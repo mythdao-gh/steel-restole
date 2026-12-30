@@ -12,7 +12,6 @@ publish = false
 steel-core = { path = "../../../../crates/steel-core", features = ["std", "codec-postcard", "codec-cbor"] }
 steel-ziren-core = { path = "../../core" }
 steel-guest-test = { path = "../../../../crates/steel-guest-test" }
-steel-blobgit = { path = "../../../../crates/steel-blobgit" }
 steel-callproof = { path = "../../../../crates/steel-callproof" }
 zkm-zkvm = { git = "https://github.com/ProjectZKM/Ziren", package = "zkm-zkvm", features = ["embedded"] }
 alloy-primitives = { version = "1.5" }

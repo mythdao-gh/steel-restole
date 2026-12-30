@@ -3,7 +3,7 @@
 Two additions:
 
 1. **A fourth backend: SP1.** Same four seams as risc0/Ziren/Airbender (oracle transport, host
-   harness, journal commit, guest program), so every Steel app (`callproof`, `blobgit`, …) runs
+   harness, journal commit, guest program), so every Steel app (`callproof`, …) runs
    under SP1 unchanged.
 2. **Light-client chaining *inside* the proof** — for Taxis (`tacit.finance/taxis`, whose gates run
    in SP1 with helios) and research: a guest that proves an **Ethereum light-client update**
@@ -55,8 +55,8 @@ trust boundary (`PORTING.md` §1, "state syscall determinism").
 | --- | --- |
 | `backends/sp1/core/` | `Sp1OracleTransport` (pre-fetched response queue), `init(chain_spec, block)`, `commit_journal` |
 | `backends/sp1/host/` | `EthOracleSp1` (preflight: run the app to collect the transcript, build `SP1Stdin`) |
-| `backends/sp1/methods/` | `build.rs` (sp1-build ELF), `Cargo.toml`, guest bins (`conformance`, `blobgit`, `callproof`) |
-| `backends/sp1/methods/tests/` | e2e: the shared conformance/blobgit/callproof vectors under SP1 (executor only; proving is a separate opt-in) |
+| `backends/sp1/methods/` | `build.rs` (sp1-build ELF), `Cargo.toml`, guest bins (`conformance`, `callproof`) |
+| `backends/sp1/methods/tests/` | e2e: the shared conformance/callproof vectors under SP1 (executor only; proving is a separate opt-in) |
 | `PORTING.md` | SP1 row in the seam table, the pre-fetched-transcript note (the reason SP1 is not a syscall channel) |
 
 ---

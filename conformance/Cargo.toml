@@ -8,7 +8,6 @@ license = { workspace = true }
 [dependencies]
 steel-core = { workspace = true, features = ["host", "codec-cbor", "codec-postcard"] }
 steel-guest-test = { path = "../crates/steel-guest-test" }
-steel-blobgit = { path = "../crates/steel-blobgit" }
 steel-callproof = { path = "../crates/steel-callproof" }
 alloy = { workspace = true, features = ["std", "reqwest", "essentials", "node-bindings"] }
 alloy-primitives = { workspace = true }

@@ -69,7 +69,7 @@ closed.
 
 Tests built only from honest journals do not catch this — add an explicit negative:
 a real commitment plus a fabricated tail must be refused. (This was found in
-mythdao-gh/prawna's `BlobGitVerifier`: `validateCommitment` + `abi.decode(tail)` was
+mythdao-gh/blobgit's `BlobGitVerifier` (originally prawna's): `validateCommitment` + `abi.decode(tail)` was
 forgeable until it took an `imageId`/seal and verified the receipt. See `PORTING.md`
 §3 for the full write-up.)
 

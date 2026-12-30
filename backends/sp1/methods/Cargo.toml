@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 steel-guest-test = { workspace = true }
-steel-blobgit = { workspace = true }
 steel-callproof = { workspace = true }
 
 [dev-dependencies]
