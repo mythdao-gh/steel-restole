@@ -54,7 +54,6 @@ dependencies = [
  "airbender-sdk",
  "alloy-primitives",
  "steel-airbender-core",
- "steel-blobgit",
  "steel-callproof",
  "steel-core",
  "steel-guest-test",
@@ -3386,20 +3385,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "steel-blobgit"
-version = "0.0.1"
-dependencies = [
- "alloy-primitives",
- "alloy-sol-types",
- "serde",
- "steel-core",
-]
-
-[[package]]
 name = "steel-callproof"
 version = "0.0.1"
 dependencies = [
  "alloy-primitives",
+ "alloy-rpc-types",
  "alloy-sol-types",
  "miniz_oxide",
  "serde",

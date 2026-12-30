@@ -5906,7 +5906,6 @@ dependencies = [
  "sha2",
  "steel-airbender-core",
  "steel-airbender-host",
- "steel-blobgit",
  "steel-callproof",
  "steel-conformance",
  "steel-core",
@@ -5915,22 +5914,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "steel-blobgit"
-version = "0.0.1"
-dependencies = [
- "alloy-primitives",
- "alloy-sol-types",
- "serde",
- "steel-core",
-]
-
-[[package]]
 name = "steel-callproof"
 version = "0.0.1"
 dependencies = [
  "alloy-primitives",
+ "alloy-rpc-types",
  "alloy-sol-types",
+ "miniz_oxide",
  "serde",
+ "sha2",
  "steel-core",
 ]
 
@@ -5946,7 +5938,6 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
- "steel-blobgit",
  "steel-callproof",
  "steel-core",
  "steel-guest-test",

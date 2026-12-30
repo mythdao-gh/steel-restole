@@ -7103,16 +7103,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
-name = "steel-blobgit"
-version = "0.0.1"
-dependencies = [
- "alloy-primitives",
- "alloy-sol-types",
- "serde",
- "steel-core",
-]
-
-[[package]]
 name = "steel-callproof"
 version = "0.0.1"
 dependencies = [
@@ -7137,7 +7127,6 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
- "steel-blobgit",
  "steel-callproof",
  "steel-core",
  "steel-guest-test",
@@ -8929,7 +8918,6 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "anyhow",
- "steel-blobgit",
  "steel-callproof",
  "steel-conformance",
  "steel-core",
